@@ -1,0 +1,31 @@
+{
+ "agent": "claude",
+ "summary": "foreground, background, mid-turn and stopped subagents, one failed command",
+ "guards": {
+  "subagents": "every agent file becomes one subagent",
+  "status done": "a background agent that ends mid-turn reports only through a queued_command attachment",
+  "status stopped": "a TaskStop'd agent reports <status>killed</status>",
+  "no running": "an agent whose ending zoe missed stays running until liveness times out",
+  "errors": "a non-zero Bash exit is a failed tool call"
+ },
+ "seed": {
+  "data/a.txt": "one\ntwo\nthree\n",
+  "data/b.txt": "alpha\nbeta\n",
+  "README.md": "# notes\nA tiny fixture project for zoe verification.\n"
+ },
+ "allowed_tools": "Bash Read Agent TaskStop",
+ "timeout_s": 900,
+ "prompt": "This is a verification run. Do exactly this, then stop. Do not edit any files.\n1. With the Agent tool, launch agent \"counter\" in the foreground: it counts the lines of each .txt file under data/ with one shell command and reports the counts.\n2. With the Agent tool and run_in_background, launch agent \"quick\": it runs `wc -l README.md` and reports the count.\n3. With the Agent tool and run_in_background, launch agent \"sleeper\": it runs `sleep 120` with Bash and then reports \"slept\".\n4. Run `sleep 20` with Bash yourself, so \"quick\" finishes while you are still working.\n5. Stop \"sleeper\" with the TaskStop tool before it finishes.\n6. Run `cat missing.txt` with Bash yourself. It fails; that is expected. Do not retry it.\n7. Reply with one sentence saying what the agents reported.",
+ "expect": {
+  "subagents": 3,
+  "statuses_min": {
+   "done": 2,
+   "stopped": 1
+  },
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "errors_min": 1
+ }
+}

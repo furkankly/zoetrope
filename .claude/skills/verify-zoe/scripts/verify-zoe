@@ -1,0 +1,958 @@
+#!/usr/bin/env python3
+"""verify-zoe: record real agent sessions and check that zoe reads them right.
+
+Subcommands (run from anywhere inside the zoetrope checkout):
+
+  verify-zoe doctor
+  verify-zoe capture <scenario> [--run RUN_ID] [--follow] [--baseline ZOE]
+  verify-zoe check <run-dir> <scenario> [--zoe ZOE --label L]
+  verify-zoe tui <run-dir> <scenario> [--speed N] [--keys K ...]
+  verify-zoe promote <run-dir> <scenario> [--name NAME]
+  verify-zoe cleanup <run-dir>
+  verify-zoe scenarios
+
+Evidence goes to target/verify-zoe/<run-id>/<scenario>/ and survives cleanup.
+Scratch projects go to $TMPDIR/zoe-verify-<run-id>/ and do not.
+Standard library only.
+"""
+
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCENARIOS = os.path.join(SKILL, "scenarios")
+PROBE = os.path.join(SKILL, "scripts", "probe_mcp.py")
+HOME = os.path.expanduser("~")
+CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(HOME, ".claude"))
+CODEX_HOME = os.environ.get("CODEX_HOME", os.path.join(HOME, ".codex"))
+CLAUDE_PROJECTS = os.path.join(CLAUDE_HOME, "projects")
+CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
+SCRATCH_MARK = "zoe-verify-"
+# Run ids and scenario names become path components and tmux socket names.
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def scratch_dir(run_id, scenario):
+    """Where a capture's scratch project lives; cleanup derives it the same way."""
+    return os.path.join(tempfile.gettempdir(), f"{SCRATCH_MARK}{run_id}", scenario)
+
+
+def path_forms(path):
+    """A path as given and as resolved (/var/x is /private/var/x on macOS)."""
+    forms = [path, os.path.realpath(path)]
+    if path.startswith("/var/") or path.startswith("/tmp/"):
+        forms.append("/private" + path)
+    return list(dict.fromkeys(forms))
+
+
+def repo_root():
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], cwd=SKILL, capture_output=True, text=True
+    )
+    if out.returncode != 0:
+        sys.exit("verify-zoe: not inside the zoetrope checkout")
+    return out.stdout.strip()
+
+
+ROOT = repo_root()
+ZOE = os.path.join(ROOT, "target", "debug", "zoe")
+EVIDENCE = os.path.join(ROOT, "target", "verify-zoe")
+
+
+def clean_env():
+    """The environment an agent capture runs in.
+
+    Drops every CLAUDE* variable (a Claude Code parent exports
+    CLAUDE_CODE_CHILD_SESSION, and a child that inherits it saves no
+    transcript) and every REX_* variable (an agent that sees the Rex terminal
+    spends tool calls renaming Rex sessions). CLAUDE_CONFIG_DIR is kept: it
+    says where the user's transcripts live.
+    """
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not (k.startswith("CLAUDE") or k.startswith("REX_")) or k == "CLAUDE_CONFIG_DIR"
+    }
+    env.pop("CLAUDECODE", None)
+    return env
+
+
+def load_scenario(name):
+    path = os.path.join(SCENARIOS, name + ".json")
+    if not os.path.exists(path):
+        sys.exit(f"verify-zoe: no scenario {name!r}; see `verify-zoe scenarios`")
+    with open(path) as f:
+        return json.load(f)
+
+
+def version(cmd):
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return (out.stdout or out.stderr).strip().splitlines()[0]
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        return None
+
+
+def newest_source_mtime():
+    newest = 0.0
+    for pattern in ("src/**/*.rs", "Cargo.toml", "Cargo.lock"):
+        for p in glob.glob(os.path.join(ROOT, pattern), recursive=True):
+            newest = max(newest, os.path.getmtime(p))
+    return newest
+
+
+# ---------------------------------------------------------------- doctor
+
+
+def cmd_doctor(_args):
+    ok = True
+
+    def line(good, label, detail):
+        nonlocal ok
+        ok = ok and good
+        print(f"{'ok ' if good else 'BAD'}  {label:14s} {detail}")
+
+    rev = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    line(True, "checkout", f"{ROOT} @ {rev}{' (uncommitted changes)' if dirty else ''}")
+    if os.path.exists(ZOE):
+        fresh = os.path.getmtime(ZOE) >= newest_source_mtime()
+        line(fresh, "zoe binary", f"{ZOE} ({version([ZOE, '--version'])})"
+             + ("" if fresh else " is older than src/: run `cargo build`"))
+    else:
+        line(False, "zoe binary", "missing: run `cargo build`")
+    for name, cmd in (("claude", ["claude", "--version"]), ("codex", ["codex", "--version"]),
+                      ("tmux", ["tmux", "-V"])):
+        v = version(cmd)
+        line(v is not None, name, v or "not on PATH")
+    for label, path in (("claude store", CLAUDE_PROJECTS), ("codex store", CODEX_SESSIONS)):
+        line(os.path.isdir(path), label, path)
+    stripped = sorted(k for k in os.environ if k.startswith(("CLAUDE", "REX_"))
+                      and k != "CLAUDE_CONFIG_DIR")
+    line(True, "agent env", f"captures strip {len(stripped)} inherited CLAUDE*/REX_* variables")
+    print("ready" if ok else "not ready: fix the BAD lines first")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- capture
+
+
+def write_seed(workdir, seed):
+    for rel, text in seed.items():
+        path = os.path.join(workdir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+
+def fill(text, workdir):
+    return text.replace("{probe}", PROBE).replace("{workdir}", workdir)
+
+
+def run_agent(sc, workdir, out_dir, env):
+    started = time.time()
+    if sc["agent"] == "claude":
+        cmd = ["claude", "-p", sc["prompt"], "--output-format", "json",
+               "--allowedTools", sc.get("allowed_tools", "Bash Read")]
+    else:
+        cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "read-only"]
+        for arg in sc.get("codex_config", []):
+            cmd += ["-c", fill(arg, workdir)]
+        cmd.append(sc["prompt"])
+    with open(os.path.join(out_dir, "command.json"), "w") as f:
+        json.dump({"argv": cmd, "cwd": workdir}, f, indent=1)
+    try:
+        proc = subprocess.run(cmd, cwd=workdir, env=env, capture_output=True, text=True,
+                              timeout=sc.get("timeout_s", 900))
+    except subprocess.TimeoutExpired as e:
+        text = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else (b or "")  # noqa: E731
+        proc = subprocess.CompletedProcess(cmd, "timeout", text(e.stdout), text(e.stderr))
+    with open(os.path.join(out_dir, "agent.stdout"), "w") as f:
+        f.write(proc.stdout)
+    with open(os.path.join(out_dir, "agent.stderr"), "w") as f:
+        f.write(proc.stderr)
+    return proc, time.time() - started
+
+
+def session_id_of(sc, stdout):
+    if sc["agent"] == "claude":
+        for line in reversed(stdout.strip().splitlines()):
+            try:
+                return json.loads(line)["session_id"]
+            except (ValueError, KeyError, TypeError):
+                continue
+        return None
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "thread.started":
+            return ev.get("thread_id")
+    return None
+
+
+def first_meta(path):
+    try:
+        with open(path) as f:
+            return json.loads(f.readline()).get("payload") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def locate(sc, sid, since):
+    """The files this capture wrote in the agent's own store."""
+    if sc["agent"] == "claude":
+        roots = glob.glob(os.path.join(CLAUDE_PROJECTS, "*", sid + ".jsonl"))
+        if len(roots) != 1:
+            return None
+        root = roots[0]
+        files = [root]
+        side = os.path.splitext(root)[0]
+        if os.path.isdir(side):
+            files.append(side)
+        return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
+    roots = glob.glob(os.path.join(CODEX_SESSIONS, "**", f"rollout-*-{sid}.jsonl"), recursive=True)
+    if len(roots) != 1:
+        return None
+    files = [roots[0]]
+    for p in glob.glob(os.path.join(CODEX_SESSIONS, "**", "rollout-*.jsonl"), recursive=True):
+        if p != roots[0] and os.path.getmtime(p) >= since - 5 and first_meta(p).get("session_id") == sid:
+            files.append(p)
+    return {"root": roots[0], "files": sorted(files)}
+
+
+def copy_into(files, base, dest):
+    for src in files:
+        rel = os.path.relpath(src, base)
+        target = os.path.join(dest, rel)
+        if os.path.isdir(src):
+            shutil.copytree(src, target, dirs_exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(src, target)
+
+
+def start_follow(run_id, workdir, out_dir):
+    sock = f"{SCRATCH_MARK}{run_id}"
+    subprocess.run(["tmux", "-L", sock, "kill-session", "-t", "follow"], capture_output=True)
+    subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "follow", "-x", "160", "-y",
+                    "45", f"{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
+    return sock
+
+
+def snap(sock, target, path):
+    out = subprocess.run(["tmux", "-L", sock, "capture-pane", "-p", "-t", target],
+                         capture_output=True, text=True)
+    with open(path, "w") as f:
+        f.write(out.stdout)
+    return out.stdout
+
+
+def cmd_capture(args):
+    sc = load_scenario(args.scenario)
+    run_id = args.run or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    if not NAME.fullmatch(run_id):
+        sys.exit(f"verify-zoe: --run {run_id!r}: use letters, digits, '.', '_' and '-'")
+    out_dir = os.path.join(EVIDENCE, run_id, args.scenario)
+    os.makedirs(out_dir, exist_ok=True)
+    workdir = scratch_dir(run_id, args.scenario)
+    os.makedirs(workdir, exist_ok=True)
+    write_seed(workdir, sc.get("seed", {}))
+    manifest = {
+        "run_id": run_id, "scenario": args.scenario, "agent": sc["agent"],
+        "workdir": workdir, "started": dt.datetime.now().isoformat(timespec="seconds"),
+        "agent_version": version([sc["agent"], "--version"]),
+        "zoe_rev": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                                  capture_output=True, text=True).stdout.strip(),
+    }
+    mpath = os.path.join(out_dir, "manifest.json")
+
+    def save():
+        with open(mpath, "w") as f:
+            json.dump(manifest, f, indent=1)
+
+    save()
+    sock = None
+    if args.follow:
+        if sc["agent"] != "claude":
+            sys.exit("verify-zoe: --follow is for Claude Code scenarios (zoe <dir> follows a Claude project)")
+        sock = start_follow(run_id, workdir, out_dir)
+        manifest["tmux_socket"] = sock
+        save()
+    since = time.time()
+    print(f"capturing {args.scenario} with {manifest['agent_version']} in {workdir} …", flush=True)
+    proc = None
+    if sock:
+        # Snapshot the live pane every 5 s while the agent works.
+        stop = threading.Event()
+
+        def snapper():
+            n = 0
+            while not stop.wait(5):
+                snap(sock, "follow", os.path.join(out_dir, f"follow-{n:02d}.txt"))
+                n += 1
+
+        t = threading.Thread(target=snapper, daemon=True)
+        t.start()
+        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+        time.sleep(3)
+        stop.set()
+        t.join()
+        snap(sock, "follow", os.path.join(out_dir, "follow-final.txt"))
+    else:
+        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+    manifest["agent_exit"] = proc.returncode
+    manifest["agent_seconds"] = round(took)
+    sid = session_id_of(sc, proc.stdout)
+    manifest["session_id"] = sid
+    found = locate(sc, sid, since) if sid else None
+    if not found:
+        save()
+        sys.exit(f"verify-zoe: the agent exited {proc.returncode} and no session was found "
+                 f"(session id {sid!r}); see {out_dir}/agent.stderr")
+    manifest.update(found)
+    base = CLAUDE_PROJECTS if sc["agent"] == "claude" else CODEX_SESSIONS
+    copy_into(found["files"], base, os.path.join(out_dir, "transcript"))
+    save()
+    print(f"session {sid}: {len(found['files'])} file(s), agent exit {proc.returncode}, {round(took)}s")
+    # Check now, inside zoe's liveness window: once a session has been quiet
+    # for a couple of minutes zoe infers every unended agent as done from the
+    # clock, and an ending it failed to read no longer shows.
+    run_dir = os.path.join(EVIDENCE, run_id)
+    passed = run_check(run_dir, args.scenario, tag="-at-capture")
+    if args.baseline:
+        run_check(run_dir, args.scenario, args.baseline, args.baseline_label, tag="-at-capture")
+    print(f"evidence: {out_dir}")
+    return 0 if passed else 1
+
+
+# ---------------------------------------------------------------- check
+
+AGENT_LINE = re.compile(r"^\s*\S+ \[(main|subagent|group)\] (.+?)  \((\w+)\) — id=(\S+)")
+TOOLS_LINE = re.compile(r"tools: (\d+) \((\d+)✓ (\d+)✗ (\d+)⏳\)")
+
+
+def parse_inspect(text):
+    agents = []
+    for line in text.splitlines():
+        m = AGENT_LINE.match(line)
+        if m:
+            agents.append({"kind": m.group(1), "label": m.group(2), "status": m.group(3),
+                           "id": m.group(4)})
+            continue
+        m = TOOLS_LINE.search(line)
+        if m and agents and "tools" not in agents[-1]:
+            agents[-1]["tools"] = [int(x) for x in m.groups()]
+    return agents
+
+
+def evaluate(expect, agents):
+    subs = [a for a in agents if a["kind"] == "subagent"]
+    tot = lambda i: sum(a.get("tools", [0, 0, 0, 0])[i] for a in agents)  # noqa: E731
+    results = []
+
+    def check(name, good, detail):
+        results.append({"check": name, "pass": bool(good), "detail": detail})
+
+    if "subagents" in expect:
+        check("subagents", len(subs) == expect["subagents"],
+              f"want {expect['subagents']}, zoe shows {len(subs)}")
+    for status, n in expect.get("statuses_min", {}).items():
+        have = sum(1 for a in subs if a["status"] == status)
+        check(f"status {status}", have >= n, f"want ≥{n} subagent(s) {status}, zoe shows {have}")
+    for status in expect.get("forbid_statuses", []):
+        bad = [a["label"] for a in subs if a["status"] == status]
+        check(f"no {status}", not bad, f"subagents {status}: {bad or 'none'}")
+    if "pending_max" in expect:
+        check("pending", tot(3) <= expect["pending_max"],
+              f"want ≤{expect['pending_max']} tool call(s) ⏳, zoe shows {tot(3)}")
+    if "errors_min" in expect:
+        check("errors", tot(2) >= expect["errors_min"],
+              f"want ≥{expect['errors_min']} failed tool call(s) ✗, zoe shows {tot(2)}")
+    if "tools_min" in expect:
+        check("tools", tot(0) >= expect["tools_min"],
+              f"want ≥{expect['tools_min']} tool call(s), zoe shows {tot(0)}")
+    return results
+
+
+def manifest_of(run_dir, scenario):
+    path = os.path.join(run_dir, scenario, "manifest.json")
+    if not os.path.exists(path):
+        sys.exit(f"verify-zoe: no capture at {path}; run `verify-zoe capture {scenario}` first")
+    with open(path) as f:
+        return json.load(f)
+
+
+def session_copy(run_dir, scenario, m):
+    """The capture's main session file in the evidence copy, which outlives cleanup."""
+    base = CLAUDE_PROJECTS if m.get("agent") == "claude" else CODEX_SESSIONS
+    if not m.get("root"):
+        sys.exit(f"verify-zoe: the {scenario} capture found no session; nothing to check")
+    path = os.path.join(run_dir, scenario, "transcript", os.path.relpath(m["root"], base))
+    if not os.path.isfile(path):
+        sys.exit(f"verify-zoe: {path} is missing from the evidence")
+    return path
+
+
+def run_check(run_dir, scenario, zoe=None, label=None, tag=""):
+    """Run zoe inspect on a capture and evaluate the scenario's expectations.
+
+    Writes inspect<suffix>.txt and check<suffix>.json beside the capture.
+    """
+    sc = load_scenario(scenario)
+    m = manifest_of(run_dir, scenario)
+    out_dir = os.path.join(run_dir, scenario)
+    root = session_copy(run_dir, scenario, m)
+    zoe = os.path.abspath(zoe) if zoe else ZOE
+    name = "" if zoe == ZOE else "-" + re.sub(r"[^A-Za-z0-9]+", "_", label or "other")
+    suffix = name + tag
+    proc = subprocess.run([zoe, "inspect", root], capture_output=True, text=True)
+    with open(os.path.join(out_dir, f"inspect{suffix}.txt"), "w") as f:
+        f.write(proc.stdout + proc.stderr)
+    if proc.returncode != 0:
+        sys.exit(f"verify-zoe: zoe inspect exited {proc.returncode}; see {out_dir}/inspect{suffix}.txt")
+    results = evaluate(sc.get("expect", {}), parse_inspect(proc.stdout))
+    passed = all(r["pass"] for r in results)
+    with open(os.path.join(out_dir, f"check{suffix}.json"), "w") as f:
+        json.dump({"scenario": scenario, "agent_version": m.get("agent_version"),
+                   "zoe": zoe, "zoe_rev": m.get("zoe_rev") if zoe == ZOE else label,
+                   "checked": dt.datetime.now().isoformat(timespec="seconds"),
+                   "pass": passed, "results": results}, f, indent=1)
+    for r in results:
+        print(f"{'PASS' if r['pass'] else 'FAIL'}  {r['check']:16s} {r['detail']}")
+    print(f"{'PASS' if passed else 'FAIL'} {scenario} on {m.get('agent_version')}"
+          f"{'' if zoe == ZOE else ' with ' + (label or zoe)}")
+    return passed
+
+
+def cmd_check(args):
+    return 0 if run_check(args.run_dir, args.scenario, args.zoe, args.label) else 1
+
+
+# ---------------------------------------------------------------- promote
+
+# Values in these keys identify an account; they are zeroed, keeping their shape.
+ID_KEYS = ("organizationUuid", "accountUuid", "creator_account_id", "creator_user_id",
+           "account_id", "user_id", "userId", "userID", "organization_id")
+KEEP_EMAIL_DOMAINS = ("example.com", "anthropic.com", "openai.com")
+EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
+
+
+def dashed(path):
+    """A path as Claude Code names a project folder after it."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def json_escaped(text):
+    return json.dumps(text, ensure_ascii=False)[1:-1]
+
+
+def git_config(key):
+    try:
+        return subprocess.run(["git", "config", key], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def instruction_files():
+    """The user's own instruction files, which the agents put into a session."""
+    paths = [os.path.join(CLAUDE_HOME, "CLAUDE.md"), os.path.join(CODEX_HOME, "AGENTS.md"),
+             os.path.join(CODEX_HOME, "AGENTS.override.md")]
+    paths += glob.glob(os.path.join(CLAUDE_HOME, "rules", "**", "*.md"), recursive=True)
+    return [open(p, encoding="utf-8").read() for p in paths if os.path.isfile(p)]
+
+
+def setup_names():
+    """How the machine's own skills and MCP servers show up in a session."""
+    names = []
+    for d in (os.path.join(CODEX_HOME, "skills"), os.path.join(HOME, ".agents", "skills"),
+              os.path.join(CLAUDE_HOME, "skills")):
+        if os.path.isdir(d):
+            names += [f"skills/{n}/" for n in os.listdir(d) if not n.startswith(".")]
+    for path in (os.path.join(CODEX_HOME, "config.toml"),):
+        if os.path.isfile(path):
+            text = open(path, encoding="utf-8").read()
+            names += [f"mcp__{n}__" for n in
+                      re.findall(r"^\[mcp_servers\.([A-Za-z0-9_-]+)\]", text, re.M)]
+    return names
+
+
+def local_timezone():
+    zone = os.path.realpath("/etc/localtime")
+    return zone.split("zoneinfo/", 1)[1] if "zoneinfo/" in zone else os.environ.get("TZ", "")
+
+
+def fixture_name(m, scenario):
+    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex."""
+    ver = re.search(r"\d+\.\d+\.\d+", m.get("agent_version") or "")
+    if not ver:
+        sys.exit(f"verify-zoe: no version in {m.get('agent_version')!r}; pass --name")
+    rest = scenario.split("-", 1)[1] if "-" in scenario else scenario
+    return (ver.group(0) if m["agent"] == "claude" else f"cli-{ver.group(0)}") + "-" + rest
+
+
+def fixture_files(m, transcript):
+    """(source, path inside the fixture) for every file zoe reads. Nothing else is kept."""
+    out = []
+    for dirpath, _dirs, files in os.walk(transcript):
+        for f in files:
+            src = os.path.join(dirpath, f)
+            rel = os.path.relpath(src, transcript)
+            if m["agent"] == "codex":
+                if f.startswith("rollout-") and f.endswith(".jsonl"):
+                    out.append((src, rel))
+                continue
+            parts = rel.split(os.sep)[1:]  # drop the project folder
+            sid = m["session_id"]
+            if parts == [f"{sid}.jsonl"]:
+                out.append((src, f"{sid}.jsonl"))
+            elif len(parts) >= 3 and parts[:2] == [sid, "subagents"] and (
+                    re.fullmatch(r"agent-[^/]+\.(jsonl|meta\.json)", parts[-1])
+                    or parts[-1] == "journal.jsonl"):
+                out.append((src, os.path.join(*parts)))
+    return sorted(out, key=lambda x: x[1])
+
+
+def anonymizer(m, scenario):
+    """Text replacements, most specific first, and the strings that must not survive them."""
+    work = f"/Users/demo/work/{scenario}"
+    tmp = tempfile.gettempdir().rstrip("/")
+    removed = "(the user's instructions, removed)"
+    # Instructions first: a later replacement (the home path, a name) would
+    # change their text, and they would no longer match.
+    pairs = []
+    instructions = [t.strip() for t in instruction_files() if t.strip()]
+    for text in instructions:
+        pairs += [(json_escaped(text), removed), (text, removed)]
+    paths = []
+    # The /private form first: the short form is inside it.
+    for wd in ("/private" + m["workdir"], m["workdir"]):
+        paths += [(wd, work), (dashed(wd), dashed(work))]
+    for t in ("/private" + tmp, tmp):
+        if t != "/tmp":
+            paths += [(t, "/tmp"), (dashed(t), "-tmp")]
+    paths += [(HOME, "/Users/demo"), (dashed(HOME), "-Users-demo")]
+    host = os.uname().nodename.split(".")[0]
+    name = git_config("user.name")
+    if host:
+        paths.append((host, "demo-host"))
+    if name:
+        paths.append((name, "Demo User"))
+    pairs += paths
+    zone = local_timezone()
+    banned = [HOME, os.path.basename(HOME), host, name, "zoe-verify-",
+              git_config("user.email"), zone]
+    if tmp != "/tmp":
+        banned.append(tmp)
+
+    def through(s):
+        for a, b in paths:
+            s = s.replace(a, b)
+        return s
+    for text in instructions:
+        for line in text.splitlines():
+            line = line.strip()
+            if len(line) >= 20:
+                banned += [json_escaped(line), json_escaped(through(line))]
+    banned += setup_names()
+    user = os.path.basename(HOME)
+    word = re.compile(rf"\b{re.escape(user)}\b", re.I) if user else None
+    ids = re.compile(r'(\\*")(' + "|".join(ID_KEYS) + r')\1(\s*:\s*)\1([^"\\]+)\1')
+
+    def scrub(text, found_ids):
+        for a, b in pairs:
+            if a:
+                text = text.replace(a, b)
+
+        def zero(mt):
+            q, key, sep, v = mt.groups()
+            found_ids.add(v)
+            z = re.sub(r"[0-9a-f]", "0", v) if re.fullmatch(r"[0-9a-f-]{36}", v) else "demo"
+            return f"{q}{key}{q}{sep}{q}{z}{q}"
+        text = ids.sub(zero, text)
+
+        def email(mt):
+            e = mt.group(0)
+            domain = e.rsplit("@", 1)[1].lower()
+            keep = any(domain == d or domain.endswith("." + d) for d in KEEP_EMAIL_DOMAINS)
+            return e if keep else "demo@example.com"
+        text = EMAIL.sub(email, text)
+        text = re.sub(r"<timezone>[^<]*</timezone>", "<timezone>UTC</timezone>", text)
+        text = re.sub(r'(\\*")timezone\1(\s*:\s*)\1[A-Za-z_+-]+/[A-Za-z_+/-]+\1',
+                      lambda mt: f"{mt.group(1)}timezone{mt.group(1)}{mt.group(2)}"
+                                 f"{mt.group(1)}UTC{mt.group(1)}", text)
+        if word:
+            text = word.sub("demo", text)
+        return text
+
+    # Plugin tools and claude.ai connectors name the machine's setup; the
+    # records that list them are trimmed, so none may be left.
+    banned += ["mcp__plugin_", '"plugin:', "## plugin:", "claude.ai ", '"plugin_id"',
+               "codex_apps", "plugins/cache", "/Users/demo/.agents/skills",
+               "/Users/demo/.codex/skills", "/Users/demo/.claude/skills",
+               "/Users/demo/.claude/plugins", "<skills_instructions>\\n## Skills\\nA skill"]
+    return scrub, [b for b in banned if b and len(b) >= 3]
+
+
+# Claude Code records zoe never reads that copy the machine's setup into every
+# session: the skills, plugins, MCP servers and connectors installed, and whole
+# API requests. They are most of a capture's size. Whole lines are dropped, so
+# the records kept are byte-for-byte what the agent wrote; promote proves zoe
+# reads the trimmed session exactly as the untrimmed one.
+TRIM = {"api-request-blob", "api-request-shape", "attachment:skill_listing",
+        "attachment:prompt_snapshot", "attachment:deferred_tools_delta",
+        "attachment:mcp_instructions_delta", "attachment:agent_listing_delta",
+        "data-flow-records"}
+
+
+def record_kind(line):
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(r, dict):
+        return None
+    if r.get("type") == "attachment":
+        return "attachment:" + str((r.get("attachment") or {}).get("type"))
+    return r.get("type")
+
+
+# Codex keeps every record and copies the setup into a few fields of them:
+# the skills, tool namespaces and plugins in developer messages, the
+# additional tools on offer, and the whole world state. Those values are cut,
+# as the hand captures were (`world_state.state` is null, a skills message is
+# its first line and "…"), and only the lines that change are re-serialized:
+# Codex writes compact JSON, so every other line keeps its bytes.
+CODEX_SETUP_TEXT = ("<skills_instructions>", "<tools>", "<plugins", "<apps")
+
+
+def edit_records(text, edit):
+    """Apply edit(record) -> bool to each JSON line; re-serialize only the changed ones."""
+    out = []
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\n")
+        try:
+            r = json.loads(body)
+        except ValueError:
+            out.append(line)
+            continue
+        if isinstance(r, dict) and edit(r):
+            out.append(json.dumps(r, separators=(",", ":"), ensure_ascii=False) + line[len(body):])
+        else:
+            out.append(line)
+    return "".join(out)
+
+
+def cut_claude(r):
+    # Instruction files ride along whole, imports and rules included.
+    a = r.get("attachment")
+    if r.get("type") == "attachment" and isinstance(a, dict) and a.get("type") == "instructions":
+        for f in a.get("files") or []:
+            if isinstance(f, dict) and f.get("content"):
+                f["content"] = "(the user's instructions, removed)"
+        return True
+    # A Stop hook's command names the plugin that installed it.
+    if r.get("type") == "system" and isinstance(r.get("hookInfos"), list):
+        for h in r["hookInfos"]:
+            if isinstance(h, dict) and "command" in h:
+                h["command"] = "…"
+        return True
+    return False
+
+
+def cut_codex(r):
+    p = r.get("payload")
+    if not isinstance(p, dict):
+        return False
+    if r.get("type") == "world_state" and p.get("state") is not None:
+        p["state"] = None
+        return True
+    if p.get("type") == "additional_tools" and p.get("tools"):
+        p["tools"] = []
+        return True
+    changed = False
+    if p.get("type") == "message" and p.get("role") == "developer":
+        for c in p.get("content") or []:
+            t = c.get("text") if isinstance(c, dict) else None
+            if isinstance(t, str) and t.startswith(CODEX_SETUP_TEXT):
+                c["text"] = t.split("\n", 1)[0] + "\n…"
+                changed = True
+    return changed
+
+
+def trim(text, provider):
+    if provider == "claude":
+        text = "".join(l for l in text.splitlines(keepends=True) if record_kind(l) not in TRIM)
+        return edit_records(text, cut_claude)
+    return edit_records(text, cut_codex)
+
+
+def write_tree(base, texts):
+    for rel, text in texts.items():
+        os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
+        with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def inspect_text(root, base):
+    proc = subprocess.run([ZOE, "inspect", root], capture_output=True, text=True)
+    return proc.returncode, proc.stdout.replace(base, "<fixture>")
+
+
+def changed_goldens(provider):
+    """Tracked golden files under assets/<provider>/ that differ from HEAD."""
+    out = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", f"assets/{provider}/*.txt"],
+                         cwd=ROOT, capture_output=True, text=True).stdout
+    return [l for l in out.splitlines() if l]
+
+
+def cmd_promote(args):
+    sc = load_scenario(args.scenario)
+    m0 = manifest_of(args.run_dir, args.scenario)
+    if changed_goldens(m0["agent"]):
+        sys.exit(f"verify-zoe: golden files under assets/{m0['agent']}/ have uncommitted "
+                 "changes; commit or restore them first, so promote can tell what it changed")
+    m = manifest_of(args.run_dir, args.scenario)
+    transcript = os.path.join(args.run_dir, args.scenario, "transcript")
+    name = args.name or fixture_name(m, args.scenario)
+    provider = m["agent"]
+    dest = os.path.join(ROOT, "assets", provider, name)
+    if os.path.exists(dest):
+        sys.exit(f"verify-zoe: {dest} exists. Fixtures are frozen: promote under another --name.")
+    files = fixture_files(m, transcript)
+    if not files:
+        sys.exit(f"verify-zoe: nothing zoe reads under {transcript}")
+    scrub, banned = anonymizer(m, args.scenario)
+    found_ids = set()
+    full = {rel: scrub(open(src, encoding="utf-8").read(), found_ids) for src, rel in files}
+    texts = {rel: trim(t, provider) for rel, t in full.items()}
+    banned += sorted(found_ids)
+    leaks = [(rel, b) for rel, t in texts.items() for b in banned if b.lower() in t.lower()]
+    if leaks:
+        for rel, b in leaks[:20]:
+            print(f"LEAK  {rel}: still contains {b[:60]!r}")
+        sys.exit("verify-zoe: refusing to promote; teach anonymizer() the value above")
+    root_rel = next(rel for _src, rel in files
+                    if rel == f"{m['session_id']}.jsonl" or
+                    (provider == "codex" and m["session_id"] in os.path.basename(rel)))
+    write_tree(dest, texts)
+    if texts != full:
+        with tempfile.TemporaryDirectory() as untrimmed:
+            write_tree(untrimmed, full)
+            before = inspect_text(os.path.join(untrimmed, root_rel), untrimmed)
+            after = inspect_text(os.path.join(dest, root_rel), dest)
+        if before != after:
+            shutil.rmtree(dest)
+            sys.exit("verify-zoe: trimming changed what zoe reads; a TRIM record type matters now")
+        cut = sum(map(len, full.values())) - sum(map(len, texts.values()))
+        print(f"trimmed {cut // 1024} KiB of setup records; zoe reads the session the same")
+    record = {k: v for k, v in sc.items() if k != "notes"}
+    record["captured"] = {"agent_version": m.get("agent_version"), "on": m.get("started", "")[:10]}
+    with open(os.path.join(dest, "scenario.json"), "w") as f:
+        json.dump(record, f, indent=1, ensure_ascii=False)
+        f.write("\n")
+
+    # The fixture must still show what its scenario asks for.
+    root = os.path.join(dest, root_rel)
+    proc = subprocess.run([ZOE, "inspect", root], capture_output=True, text=True)
+    results = evaluate(sc.get("expect", {}), parse_inspect(proc.stdout))
+    for r in results:
+        print(f"{'PASS' if r['pass'] else 'FAIL'}  {r['check']:16s} {r['detail']}")
+    if proc.returncode != 0 or not all(r["pass"] for r in results):
+        shutil.rmtree(dest)
+        sys.exit("verify-zoe: the anonymized fixture no longer shows its scenario; not promoted")
+
+    # UPDATE_GOLDEN rewrites every fixture's goldens; only the new ones may change.
+    test = f"provider::{provider}::tests::captures_conform"
+    env = dict(os.environ, UPDATE_GOLDEN="1")
+    g = subprocess.run(["cargo", "test", "-q", "--lib", test], cwd=ROOT, env=env,
+                       capture_output=True, text=True)
+    moved = changed_goldens(provider)
+    if moved:
+        subprocess.run(["git", "checkout", "--", *moved], cwd=ROOT)
+        shutil.rmtree(dest)
+        for f in glob.glob(dest + ".*.txt"):
+            os.remove(f)
+        sys.exit("verify-zoe: zoe now reads an existing fixture differently "
+                 f"({', '.join(moved)}); restored them and promoted nothing. "
+                 "`cargo test` shows the difference.")
+    if g.returncode != 0:
+        print(g.stdout[-2000:] + g.stderr[-2000:])
+        shutil.rmtree(dest)
+        for f in glob.glob(dest + ".*.txt"):
+            os.remove(f)
+        sys.exit("verify-zoe: writing the golden files failed; promoted nothing")
+    print(f"promoted {len(files)} file(s) to {os.path.relpath(dest, ROOT)}, golden files written.")
+    print("review before committing: git status assets/ && git diff assets/")
+    return 0
+
+
+# ---------------------------------------------------------------- tui
+
+
+def cmd_tui(args):
+    """Replay a capture in the TUI and check what a person watching it sees.
+
+    The screen keeps only the latest tool calls, so one snapshot at the end
+    misses earlier ones. The replay runs at --speed, is snapshotted every
+    0.5 s until the screen has not changed for 3 s, and `tui_texts` is
+    checked against every distinct screen seen.
+    """
+    sc = load_scenario(args.scenario)
+    m = manifest_of(args.run_dir, args.scenario)
+    out_dir = os.path.join(args.run_dir, args.scenario)
+    root = session_copy(args.run_dir, args.scenario, m)
+    sock = f"{SCRATCH_MARK}{m['run_id']}-tui"
+    m["tui_socket"] = sock
+    with open(os.path.join(out_dir, "manifest.json"), "w") as f:
+        json.dump(m, f, indent=1)
+    subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "replay", "-x", "160", "-y",
+                    "45", f"{shlex.quote(ZOE)} {shlex.quote(root)} --speed {args.speed}"],
+                   check=True)
+    screens = []
+    try:
+        last, still, deadline = None, 0.0, time.time() + args.timeout
+        while time.time() < deadline and still < 3:
+            time.sleep(0.5)
+            screen = snap(sock, "replay", os.path.join(out_dir, "tui-replay.txt"))
+            if screen != last:
+                screens.append(screen)
+                with open(os.path.join(out_dir, f"tui-replay-{len(screens):03d}.txt"), "w") as f:
+                    f.write(screen)
+                last, still = screen, 0.0
+            else:
+                still += 0.5
+        for i, key in enumerate(args.keys or []):
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", "replay", key], check=True)
+            time.sleep(1)
+            screens.append(snap(sock, "replay", os.path.join(out_dir, f"tui-key-{i:02d}.txt")))
+    finally:
+        subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
+    seen = "\n".join(screens)
+    want = sc.get("expect", {}).get("tui_texts", [])
+    missing = [t for t in want if t not in seen]
+    for t in want:
+        print(f"{'FAIL' if t in missing else 'PASS'}  tui shows       {t!r}")
+    print(f"{len(screens)} distinct screen(s): {out_dir}/tui-replay-*.txt")
+    return 1 if missing else 0
+
+
+# ---------------------------------------------------------------- cleanup
+
+
+def cmd_cleanup(args):
+    """Remove what a run created, deriving every path from the run id and the
+    scenario names rather than trusting the manifests' paths."""
+    run_dir = os.path.realpath(args.run_dir)
+    run_id = os.path.basename(run_dir)
+    if os.path.dirname(run_dir) != os.path.realpath(EVIDENCE) or not NAME.fullmatch(run_id):
+        sys.exit(f"verify-zoe: {run_dir} is not a run under {EVIDENCE}")
+    for sock in (f"{SCRATCH_MARK}{run_id}", f"{SCRATCH_MARK}{run_id}-tui"):
+        subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
+    rollouts = glob.glob(os.path.join(CODEX_SESSIONS, "**", "rollout-*.jsonl"), recursive=True)
+    claude_tmp = os.path.join("/tmp", f"claude-{os.getuid()}")
+    for mpath in sorted(glob.glob(os.path.join(run_dir, "*", "manifest.json"))):
+        scenario = os.path.basename(os.path.dirname(mpath))
+        with open(mpath) as f:
+            m = json.load(f)
+        if not NAME.fullmatch(scenario) or m.get("run_id") != run_id or m.get("scenario") != scenario:
+            print(f"{scenario}: manifest does not match its run; skipped")
+            continue
+        workdir = scratch_dir(run_id, scenario)
+        forms = path_forms(workdir)
+        removed = []
+        if m.get("agent") == "claude":
+            # Claude Code names a project's folders after its resolved path.
+            for form in forms:
+                for parent in (CLAUDE_PROJECTS, claude_tmp):
+                    d = os.path.join(parent, dashed(form))
+                    if os.path.isdir(d):
+                        shutil.rmtree(d)
+                        removed.append(d)
+        elif m.get("agent") == "codex":
+            for p in rollouts:
+                if first_meta(p).get("cwd") in forms:
+                    os.remove(p)
+                    removed.append(p)
+        if os.path.isdir(workdir):
+            shutil.rmtree(workdir)
+            removed.append(workdir)
+        print(f"{scenario}: removed {len(removed)} path(s)")
+    parent = os.path.dirname(scratch_dir(run_id, "x"))
+    if os.path.isdir(parent) and not os.listdir(parent):
+        os.rmdir(parent)
+    print(f"evidence kept: {run_dir}")
+    return 0
+
+
+def cmd_scenarios(_args):
+    for path in sorted(glob.glob(os.path.join(SCENARIOS, "*.json"))):
+        with open(path) as f:
+            sc = json.load(f)
+        print(f"{os.path.basename(path)[:-5]:16s} {sc['agent']:7s} {sc['summary']}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="verify-zoe", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
+    sub.add_parser("scenarios").set_defaults(fn=cmd_scenarios)
+    c = sub.add_parser("capture")
+    c.add_argument("scenario")
+    c.add_argument("--run", help="run id to add this capture to (default: a new timestamp)")
+    c.add_argument("--follow", action="store_true",
+                   help="also run `zoe <workdir>` in a private tmux server and snapshot it live")
+    c.add_argument("--baseline", help="also check right away with this zoe binary (e.g. a build "
+                   "of main), to show the scenario catches what a change fixes")
+    c.add_argument("--baseline-label", default="baseline", help="name for --baseline's files")
+    c.set_defaults(fn=cmd_capture)
+    k = sub.add_parser("check")
+    k.add_argument("run_dir")
+    k.add_argument("scenario")
+    k.add_argument("--zoe", help="check with another zoe binary, e.g. a baseline build, "
+                   "to show a scenario catches what a change fixed")
+    k.add_argument("--label", help="name for --zoe's evidence files (default: other)")
+    k.set_defaults(fn=cmd_check)
+    t = sub.add_parser("tui")
+    t.add_argument("run_dir")
+    t.add_argument("scenario")
+    t.add_argument("--keys", nargs="*", help="tmux key names to send after the replay settles")
+    t.add_argument("--speed", type=float, default=4.0, help="replay speed (default 4)")
+    t.add_argument("--timeout", type=float, default=120.0,
+                   help="give up watching after this many seconds (default 120)")
+    t.set_defaults(fn=cmd_tui)
+    pr = sub.add_parser("promote", help="freeze a capture as an anonymized fixture with golden files")
+    pr.add_argument("run_dir")
+    pr.add_argument("scenario")
+    pr.add_argument("--name", help="fixture folder (default: <agent version>-<scenario>)")
+    pr.set_defaults(fn=cmd_promote)
+    u = sub.add_parser("cleanup")
+    u.add_argument("run_dir")
+    u.set_defaults(fn=cmd_cleanup)
+    args = p.parse_args()
+    sys.exit(args.fn(args))
+
+
+if __name__ == "__main__":
+    main()
