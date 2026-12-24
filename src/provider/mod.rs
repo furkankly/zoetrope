@@ -351,6 +351,16 @@ impl Provider {
         }
     }
 
+    /// The folders this provider's sessions are looked for under, as this
+    /// machine configures the agent, then any listed for zoe: Claude's
+    /// configuration directories, Codex's homes.
+    pub fn homes(self) -> Vec<PathBuf> {
+        match self {
+            Provider::Claude => claude::discovery::homes(),
+            Provider::Codex => codex::discovery::homes(),
+        }
+    }
+
     /// What is this file? Which session, which role, which project.
     pub fn session_file(self, path: &Path) -> Option<SessionFile> {
         match self {

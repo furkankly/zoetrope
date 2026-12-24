@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use tokio::sync::mpsc;
 
-use zoetrope::provider::{Provider, ReadMode, Target, open};
+use zoetrope::provider::{OpenError, Provider, ReadMode, Session, Target, open};
 use zoetrope::state::session::SessionModel;
 use zoetrope::state::{App, Mode};
 use zoetrope::tailer::{TailRequest, UiEvent};
@@ -166,7 +166,7 @@ fn parse_session_fully(
     target: &Target,
     only: Option<Provider>,
 ) -> Result<(SessionModel, zoetrope::state::SessionInfo)> {
-    let session = open(target, only)?;
+    let session = open_session(target, only)?;
     let mut model = SessionModel::new(session.id.clone());
     let mut info = zoetrope::state::SessionInfo::default();
     let p = session.provider;
@@ -210,6 +210,35 @@ fn parse_session_fully(
     Ok((model, info))
 }
 
+/// [`open`], with a not-found error that says where zoe looked and how to
+/// point it at sessions kept somewhere else.
+fn open_session(target: &Target, only: Option<Provider>) -> Result<Session> {
+    open(target, only).map_err(|e| match e {
+        OpenError::NotFound(Target::Id(_) | Target::Here(_)) => {
+            let homes: Vec<(Provider, PathBuf)> = Provider::ALL
+                .into_iter()
+                .filter(|p| only.is_none_or(|o| o == *p))
+                .flat_map(|p| p.homes().into_iter().map(move |h| (p, h)))
+                .collect();
+            anyhow!("{e}\n{}", where_looked(&homes))
+        }
+        e => e.into(),
+    })
+}
+
+/// The folders searched, and the variables that add more.
+fn where_looked(homes: &[(Provider, PathBuf)]) -> String {
+    let mut out = String::from("looked in:");
+    for (p, home) in homes {
+        out.push_str(&format!("\n  {} ({})", home.display(), p.name()));
+    }
+    out.push_str(
+        "\nfor sessions kept elsewhere, set CLAUDE_CONFIG_DIR or CODEX_HOME as the agent had \
+         it, or list the folders in ZOE_CLAUDE_DIRS or ZOE_CODEX_HOMES",
+    );
+    out
+}
+
 /// Run the `inspect` subcommand: fully parse the session and print a tree to
 /// stdout. Returns an error (non-zero exit) on an unreadable file. This is the
 /// headless smoke test — no TTY required.
@@ -249,7 +278,7 @@ async fn run_tui(cli: Cli) -> Result<()> {
         // from the start unless `--follow` asks to ride the (possibly still
         // growing) edge.
         Target::Path(_) | Target::Id(_) => {
-            let session_id = open(&target, provider)?.id;
+            let session_id = open_session(&target, provider)?.id;
             let mode = if follow { Mode::Live } else { Mode::Replay };
             (session_id, mode, true, speed)
         }
