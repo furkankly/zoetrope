@@ -71,7 +71,7 @@ pub struct Scope { pub project: Option<PathBuf>, pub since: Option<SystemTime>, 
 
 Enums, not traits. Providers arrive by pull request, never from outside the crate, and an exhaustive `match` makes the compiler list every site a new provider must touch. There is no `dyn` anywhere on this path.
 
-`session` is known from any file. Every format seen names the root from every file of a session: Claude by directory, Codex by `session_meta.session_id` on a child's first line. So `assemble` groups by `(provider, session)` and never walks a parent chain. `FileRole::Agent { parent }` keeps the spawner for information; the fact stream states it again with more detail.
+`session` is known from any file. Every format seen names the root from every file of a session: Claude by directory, Codex by `session_meta.session_id` on a child's first line. So `assemble` groups by `(provider, store, session)` and never walks a parent chain. The store is the provider's folder that holds a session's files (§3a): one id in two stores, a copied folder or one session seen through two accounts, is two sessions. `FileRole::Agent { parent }` keeps the spawner for information; the fact stream states it again with more detail.
 
 ---
 
@@ -82,21 +82,30 @@ Each provider implements these in `src/provider/<name>/discovery.rs`, about its 
 | Primitive | Question it answers | Claude Code | Codex |
 |---|---|---|---|
 | `provider_of(head: &str) -> Option<Provider>` (free function) | Which provider wrote this text? Reads the first record. | a top-level `type` and no `payload` | first record is `type: "session_meta"`, or any record with a `payload` |
-| `all_paths(scope) -> Vec<PathBuf>` | Every path that could be a session file, across the provider's roots. Prunes by the scope where the layout lets it. | `$CLAUDE_CONFIG_DIR/projects/*/<uuid>.jsonl` (default: `~/.claude/projects/*/<uuid>.jsonl`), roots only; a project scope narrows to one directory, `since` filters by mtime, an id prefix by file stem | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, roots and children; `since` drops whole day directories, an id prefix keeps the rollouts whose name ends in a matching thread id (the root's name carries the session id); a project scope cannot prune, the project is inside the file |
+| `all_paths(scope) -> Vec<PathBuf>` | Every path that could be a session file, across the provider's roots (§3a). Prunes by the scope where the layout lets it. | `<config>/projects/*/<uuid>.jsonl` for each configuration directory, roots only; a project scope narrows to the project's directory (by the first 200 characters of a longer name), `since` filters by mtime, an id prefix by file stem | `<home>/sessions/YYYY/MM/DD/rollout-*.jsonl` and `<home>/archived_sessions/rollout-*.jsonl` for each home, roots and children; `since` drops whole day directories, an id prefix keeps the rollouts whose name ends in a matching thread id (the root's name carries the session id); a project scope cannot prune, the project is inside the file |
 | `session_file(path) -> Option<SessionFile>` | What is this file? Which session, which role, which project, how is it read. | by path: a `.jsonl` in a project directory is `Root`; `<uuid>/subagents/agent-*.jsonl` and `subagents/workflows/<wf>/agent-*.jsonl` are `Agent`; `*.meta.json` is `Sidecar` read `Whole`; `workflows/<wf>/journal.jsonl` is `Sidecar` read `Tail` | by content: the file's own `session_meta`. `thread_source: "user"` is `Root`; `"subagent"` is `Agent { parent: source.subagent.thread_spawn.parent_thread_id }` with `session = session_id` |
-| `related_paths(file) -> Vec<PathBuf>` | Where can the rest of this file's session be, root included when `file` is not it? | the root beside the `<uuid>` directory and everything under `<uuid>/subagents/` | from a root: rollouts between its day and the day of its last write, since a child is spawned while the root runs and the root writes after every spawn; from a child: every rollout in the tree, the root may be in an earlier day |
-| `project_key(cwd) -> String` | How does this provider name a project? | `sanitize_cwd(cwd)`, the directory name under `projects/` | the path itself, as `session_meta.cwd` records it |
+| `related_paths(file) -> Vec<PathBuf>` | Where can the rest of this file's session be, root included when `file` is not it? | the root beside the `<uuid>` directory and everything under `<uuid>/subagents/` | from a root: rollouts between its day and the day of its last write, since a child is spawned while the root runs and the root writes after every spawn; from a child: every rollout in the tree, the root may be in an earlier day; from an archived rollout: the rest of the archive, since Codex archives a thread with its spawned threads |
+| `project_key(cwd) -> String` | How does this provider name a project? | the directory name under `projects/`: `sanitize_cwd(cwd)`, or `CLAUDE_CODE_PROJECT_DIR_NAME` where Claude Code uses it; its first 200 characters, the part a longer name keeps | the path itself, as `session_meta.cwd` records it |
 | `stream_for(file) -> Stream` | A parser for a tailed file, with whatever cross-line state the format needs | `claude::Stream` over `Source::Main`, `Sub(agent)`, or `Ledger(wf)`, derived from the path; state: the inherited timestamp, and whether the root has been stated | `codex::Stream`; state: the thread id, the root id, the ordinal below which the file is replayed parent history |
 | `sidecar(file, text) -> Option<Statement>` | What does a whole-read sidecar state, once its text parses? | `agent-<id>.meta.json`: the agent's birth, `Stream::meta` | none |
 | `session_file_from(path, head) -> Option<SessionFile>` | `session_file` without a filesystem: the path a file came with and its first bytes | by path, as `session_file` | by the first line, as `session_file` |
-
-Claude Code discovery uses a non-empty `CLAUDE_CONFIG_DIR` as its configuration directory. When it is unset or empty, the default is `~/.claude`. A configured directory with no sessions yields no Claude sessions.
 
 Three things these answers show:
 
 - **`project_key` is opaque.** Claude stores a lossy sanitized path, Codex the path, other agents a hash. The core never compares a key to a directory; it compares a key to `project_key(cwd)`.
 - **`related_paths` may over-include.** A Codex date directory holds every session of that day; `session_file` on each path sorts them out. Over-include on layout, let content decide.
 - **`ReadMode` exists because Claude's `meta.json` is one JSON document with no trailing newline.** A line tailer never sees a complete line of it. Whole-read files are read in full each tick until they parse (a mid-write read fails and is retried), then stated once.
+
+### 3a. Where the roots are
+
+A provider's roots come from the machine, read through one seam (`provider/env.rs`) so each rule is a pure function a test can drive. `Provider::homes()` lists them, primary first; the CLI prints them when nothing is found.
+
+- **Claude Code**: the configuration directory Claude Code would use here, decided as it decides: `CLAUDE_CONFIG_DIR` from the file-based managed settings (`managed-settings.json`, then `managed-settings.d/*.json` in name order), else from the user settings (`settings.json` in the directory it starts with), else from the environment, else `~/.claude`. A settings value counts when it is an absolute path; an empty one cancels an exported one; an empty variable is unset. Then each directory in `ZOE_CLAUDE_DIRS`.
+- **Codex**: a non-empty `CODEX_HOME`, else `.codex` in the home directory (not `$HOME`, which Windows does not set), as Codex finds it. Then each directory in `ZOE_CODEX_HOMES`.
+
+The two `ZOE_` lists are for sessions started under other folders, several accounts say, since both agents use one folder per launch and never search others. They are separated as `PATH` is (`:`, `;` on Windows), and a folder listed twice counts once. zoe sets none of these; it reads what the agents read.
+
+Each root holds one or more **stores**: Claude's `projects/`, a Codex home's `sessions/` and `archived_sessions/`. `Provider::store(path)` names the one a file is in, by path alone.
 
 ---
 
@@ -105,7 +114,7 @@ Three things these answers show:
 Four functions, provider-agnostic, in `src/provider/mod.rs`:
 
 ```rust
-/// Group files into sessions by (provider, session). A group without a root
+/// Group files into sessions by (provider, store, session). A group without a root
 /// file is not a session and is dropped: an orphan is not something we can show.
 pub fn assemble(files: Vec<SessionFile>) -> Vec<Session>
 
@@ -157,11 +166,13 @@ What used to be five feeder sites naming `claude::` are these calls. The live ta
 | Invocation | Resolves to |
 |---|---|
 | `zoe <file>` | `open(Path)`. Provider by content. Works for any provider's root or agent file. |
-| `zoe <id-prefix>` | `open(Id)`. Across every provider's roots; an ambiguous prefix is an error listing the matches. |
+| `zoe <id-prefix>` | `open(Id)`. Across every provider's roots; an ambiguous prefix is an error listing each match's id and root file, so one id in two stores reads as two paths. |
 | `zoe` | `open(Here)`: newest session in this project, any provider, then followed. |
 | `zoe <dir>` | `open(Here(dir))`: the same for another project. |
 | `zoe --provider codex ...` | Forces the provider for a path when `provider_of` cannot tell, or restricts an id or directory lookup to one provider. Never the default route. |
-| `zoe inspect <file>` | `open(Path)` rendered as text. |
+| `zoe inspect <file>` | `open(Path)` rendered as text, the root file named first. |
+
+An id or a directory with no session is an error that lists the roots searched and the variables that add more.
 
 Later, with the rail: `zoe sessions` as `sweep` rendered as a table.
 

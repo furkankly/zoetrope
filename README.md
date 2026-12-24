@@ -118,6 +118,25 @@ Give it a directory, or no argument at all, and it finds the newest session in t
 project and follows it live. Whichever way you start, the controls are the same:
 scrub, follow, pause, jump back to live.
 
+### Sessions in other folders
+
+zoe looks where the agents write. For Claude Code that is `~/.claude`, or the
+`CLAUDE_CONFIG_DIR` it starts with, set in your shell, in `~/.claude/settings.json`
+or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. Run zoe in the
+same environment as the agent and it finds the session.
+
+If your sessions live in more than one place, say a work account and a personal
+one, list the extra folders and zoe searches them too:
+
+```bash
+export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"  # Claude config dirs
+export ZOE_CODEX_HOMES="$HOME/.codex-work"                           # Codex homes
+```
+
+Separate the folders with `:` (`;` on Windows), as in `PATH`. If an id matches
+sessions in two folders, zoe lists both paths so you can open the one you want
+with `zoe <file>`. `zoe inspect` prints the file it read.
+
 The same engine also runs [in the browser](https://zoetrope.furkankly.dev/app),
 compiled to WebAssembly via [ratzilla](https://github.com/ratatui/ratzilla). Open a
 session from disk, or drop a transcript on the page. It stays local there too.

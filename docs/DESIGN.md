@@ -96,6 +96,7 @@ src/
 ├── provider/
 │   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream enum, open / sweep / assemble (DISCOVERY.md)
 │   ├── harness.rs # (test) the conformance check: fold a fixture in shuffled orders and diff the result against its goldens
+│   ├── env.rs     # what discovery reads off the machine: environment variables and the home directory
 │   ├── claude/
 │   │   ├── mod.rs       # the Claude provider: Entry → Facts (`facts`, `Record`) and the per-file `Stream`; the tool-summary lexicon
 │   │   ├── wire.rs      # Claude's serde model for JSONL entries + meta.json sidecars
@@ -103,7 +104,7 @@ src/
 │   └── codex/
 │       ├── mod.rs       # the Codex provider: rollout lines → Facts through a `Stream` that learns its thread from its first line
 │       ├── wire.rs      # Codex's serde model: the envelope, `response_item`, `event_msg` and its `item_completed` items
-│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout: rollouts, the head read that classifies them, the primitives
+│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts, the head read that classifies them, the primitives
 ├── state/
 │   ├── mod.rs     # App: owns the Flow + SessionModel + Timeline + SessionInfo + UI state; handle_ui_event, seek, camera
 │   ├── session.rs # SessionModel: the pure domain model (agents, statuses, tool calls) folded from Facts — knows no format
@@ -130,7 +131,7 @@ src/
 This is one provider's format, modelled in `provider/claude/wire.rs` and found on disk by `provider/claude/discovery.rs`. Nothing in the core (`fact`, `state`, `ui`) depends on any of it; the feeders reach a provider only through `provider::open`, `sweep` and `provider_of`.
 
 ### Layout
-- Main: `~/.claude/projects/<sanitized-cwd>/<session-uuid>.jsonl`. Sanitization: absolute cwd, every `/` → `-` (leading slash → leading dash). Only `<uuid>.jsonl` directly in that dir are transcripts.
+- Main: `~/.claude/projects/<sanitized-cwd>/<session-uuid>.jsonl` (`~/.claude` is the default configuration directory; [DISCOVERY.md](DISCOVERY.md) §3a has the rest). Sanitization: absolute cwd, every non-alphanumeric character → `-` (leading slash → leading dash); a name past 200 characters is cut and given a hash. Only `<uuid>.jsonl` directly in that dir are transcripts.
 - Subagents: `<session-uuid>/subagents/agent-<agentId>.jsonl` + `agent-<agentId>.meta.json`. `agentId` = 17 hex chars (NOT a UUID), also present as a field on every line of its file.
 - Workflow subagents: `<session-uuid>/subagents/workflows/<wf-id>/agent-*.jsonl` + `.meta.json` + `journal.jsonl` (ledger of `started`/`result` entries — NOT a transcript; `result` entries carry `agentId` = workflow-subagent completion marker).
 - **Ignore**: `vercel-plugin/skill-injections.jsonl` (no `type` field), `memory/`, `sessions-index.json`, `tool-results/` (output overflow spill).
