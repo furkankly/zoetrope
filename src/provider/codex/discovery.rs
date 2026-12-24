@@ -14,14 +14,18 @@
 use std::path::{Path, PathBuf};
 
 use super::wire::{Payload, SessionMeta, parse_line};
+use crate::provider::env::{Env, System};
 
-/// The Codex home: `$CODEX_HOME`, else `~/.codex`.
+/// The Codex home, found the way Codex finds it: a non-empty `CODEX_HOME`,
+/// else `.codex` in the home directory. Not `$HOME`: Windows does not set it.
 pub fn codex_home() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CODEX_HOME") {
-        return Some(PathBuf::from(p));
-    }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".codex"))
+    home_in(&System)
+}
+
+fn home_in(env: &impl Env) -> Option<PathBuf> {
+    env.nonempty("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(env.home()?.join(".codex")))
 }
 
 /// The sessions root under a Codex home.
@@ -303,6 +307,22 @@ mod tests {
         // point): nothing after that day is looked at.
         root.modified = std::time::UNIX_EPOCH;
         assert!(related_paths(&root).is_empty());
+    }
+
+    #[test]
+    fn home_is_codex_home_else_dot_codex() {
+        use crate::provider::env::Fake;
+        let home = Path::new("/home/me");
+        assert_eq!(home_in(&Fake::home(home)), Some(home.join(".codex")));
+        assert_eq!(
+            home_in(&Fake::home(home).var("CODEX_HOME", "/srv/codex")),
+            Some(PathBuf::from("/srv/codex"))
+        );
+        // Empty is unset, as Codex reads it.
+        assert_eq!(
+            home_in(&Fake::home(home).var("CODEX_HOME", "")),
+            Some(home.join(".codex"))
+        );
     }
 
     #[test]
