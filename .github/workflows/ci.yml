@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: crate-ci/committed@master
+      - uses: crate-ci/committed@v1.1.12
         with:
           args: "-vv"
           commits: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
