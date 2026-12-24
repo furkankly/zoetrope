@@ -25,17 +25,87 @@ pub fn sanitize_cwd(cwd: &std::path::Path) -> String {
         .collect()
 }
 
-/// The Claude configuration directory: a non-empty `CLAUDE_CONFIG_DIR`, or
-/// `~/.claude`.
-fn config_dir(env: &impl Env) -> Option<std::path::PathBuf> {
-    env.nonempty("CLAUDE_CONFIG_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| Some(env.home()?.join(".claude")))
+/// The Claude configuration directory, decided as Claude Code decides it:
+/// managed settings over user settings over the environment, and `~/.claude`
+/// when none says. A settings file sets it in its `env` block; there it must be
+/// an absolute path, and an empty value cancels an exported one.
+fn config_dir(env: &impl Env, managed: Option<&Path>) -> Option<PathBuf> {
+    let default = || Some(env.home()?.join(".claude"));
+    let launched = env
+        .nonempty("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(default)?;
+    let set = managed
+        .and_then(managed_setting)
+        .or_else(|| setting_in(&launched.join("settings.json")));
+    match set {
+        Some(Setting::Path(dir)) => Some(dir),
+        Some(Setting::Cancelled) => default(),
+        None => Some(launched),
+    }
+}
+
+/// What a settings file says about `CLAUDE_CONFIG_DIR`.
+#[derive(Debug, PartialEq)]
+enum Setting {
+    Path(PathBuf),
+    /// Set to the empty string: unset.
+    Cancelled,
+}
+
+/// `env.CLAUDE_CONFIG_DIR` in one settings file, if it sets it to something
+/// Claude Code would use.
+fn setting_in(file: &Path) -> Option<Setting> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let value = json.get("env")?.get("CLAUDE_CONFIG_DIR")?.as_str()?;
+    if value.is_empty() {
+        return Some(Setting::Cancelled);
+    }
+    let path = PathBuf::from(value);
+    path.is_absolute().then_some(Setting::Path(path))
+}
+
+/// The managed settings' say, from their files in `dir`: `managed-settings.json`
+/// first, then every `*.json` in `managed-settings.d/` in name order, a later
+/// file overriding an earlier one.
+fn managed_setting(dir: &Path) -> Option<Setting> {
+    let mut drop_ins: Vec<PathBuf> = std::fs::read_dir(dir.join("managed-settings.d"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().is_some_and(|e| e == "json")
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| !n.starts_with('.'))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    drop_ins.sort();
+    std::iter::once(dir.join("managed-settings.json"))
+        .chain(drop_ins)
+        .rev()
+        .find_map(|file| setting_in(&file))
+}
+
+/// Where Claude Code looks for managed settings files on this platform.
+fn managed_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        Some(PathBuf::from("/Library/Application Support/ClaudeCode"))
+    } else if cfg!(windows) {
+        Some(PathBuf::from(r"C:\Program Files\ClaudeCode"))
+    } else if cfg!(unix) {
+        Some(PathBuf::from("/etc/claude-code"))
+    } else {
+        None
+    }
 }
 
 /// The `projects/` directories this machine's Claude Code keeps sessions in.
-fn projects_dirs(env: &impl Env) -> Vec<std::path::PathBuf> {
-    config_dir(env)
+fn projects_dirs(env: &impl Env, managed: Option<&Path>) -> Vec<PathBuf> {
+    config_dir(env, managed)
         .map(|dir| dir.join("projects"))
         .into_iter()
         .collect()
@@ -181,7 +251,7 @@ use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 /// directory when the scope names a working directory. Only roots: a
 /// session's other files are found from its root.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    paths_under(&projects_dirs(&System), scope)
+    paths_under(&projects_dirs(&System, managed_dir().as_deref()), scope)
 }
 
 /// [`all_paths`] over the given `projects/` directories.
@@ -428,22 +498,72 @@ mod tests {
     #[test]
     fn config_dir_is_claude_config_dir_else_home() {
         let home = Path::new("/home/me");
-        assert_eq!(config_dir(&Fake::home(home)), Some(home.join(".claude")));
+        assert_eq!(
+            config_dir(&Fake::home(home), None),
+            Some(home.join(".claude"))
+        );
         let custom = "/srv/profile with spaces \u{3a9}";
         assert_eq!(
-            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", custom)),
+            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", custom), None),
             Some(PathBuf::from(custom))
         );
         // Empty is unset, as Claude Code reads it.
         assert_eq!(
-            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", "")),
+            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", ""), None),
             Some(home.join(".claude"))
         );
-        assert_eq!(config_dir(&Fake::default()), None);
+        assert_eq!(config_dir(&Fake::default(), None), None);
         assert_eq!(
-            config_dir(&Fake::default().var("CLAUDE_CONFIG_DIR", "/w")),
+            config_dir(&Fake::default().var("CLAUDE_CONFIG_DIR", "/w"), None),
             Some(PathBuf::from("/w"))
         );
+    }
+
+    #[test]
+    fn settings_files_set_the_config_dir_over_the_environment() {
+        let tmp = scratch("claude-settings");
+        let set = |file: &Path, value: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let json = serde_json::json!({ "env": { "CLAUDE_CONFIG_DIR": value } });
+            std::fs::write(file, json.to_string()).unwrap();
+        };
+        let path = |p: &Path| p.to_str().unwrap().to_string();
+        let (default, work, launched) =
+            (tmp.join(".claude"), tmp.join("work"), tmp.join("launched"));
+        let managed = tmp.join("managed");
+        let home = Fake::home(&tmp);
+        let exported = || Fake::home(&tmp).var("CLAUDE_CONFIG_DIR", &launched);
+
+        // User settings move it, read from the directory Claude Code starts in.
+        set(&default.join("settings.json"), &path(&work));
+        assert_eq!(config_dir(&home, Some(&managed)), Some(work.clone()));
+        assert_eq!(
+            config_dir(&exported(), Some(&managed)),
+            Some(launched.clone())
+        );
+        set(&launched.join("settings.json"), &path(&work));
+        assert_eq!(config_dir(&exported(), Some(&managed)), Some(work.clone()));
+        // An empty value cancels the exported one; a path that is not
+        // absolute is not used.
+        set(&launched.join("settings.json"), "");
+        assert_eq!(
+            config_dir(&exported(), Some(&managed)),
+            Some(default.clone())
+        );
+        set(&default.join("settings.json"), "~/.claude-work");
+        assert_eq!(config_dir(&home, Some(&managed)), Some(default.clone()));
+
+        // Managed settings win, a later drop-in over an earlier file.
+        let corp = tmp.join("corp");
+        set(&managed.join("managed-settings.json"), &path(&work));
+        set(
+            &managed.join("managed-settings.d/10-dirs.json"),
+            &path(&corp),
+        );
+        set(&managed.join("managed-settings.d/.20-hidden.json"), "");
+        std::fs::write(managed.join("managed-settings.d/30-notes.txt"), "").unwrap();
+        assert_eq!(config_dir(&exported(), Some(&managed)), Some(corp));
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
@@ -463,7 +583,7 @@ mod tests {
             (config(&tmp.join("missing profile")), vec![]),
             (config(&empty), vec![]),
         ] {
-            let projects = projects_dirs(&env);
+            let projects = projects_dirs(&env, None);
             for scope in [Scope::ALL, Scope::project(&cwd)] {
                 assert_eq!(paths_under(&projects, &scope), expected);
             }
