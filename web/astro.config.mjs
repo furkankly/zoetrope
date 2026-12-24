@@ -110,7 +110,6 @@ export default defineConfig({
     }),
     starlight({
       title: SITE_TITLE,
-      tagline: SITE_TAGLINE,
       description: SITE_TAGLINE,
       // src/assets/zoetrope.svg is a detailed flow-graph illustration — great
       // large in the hero, muddy as a tiny header glyph, which is why the header
