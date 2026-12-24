@@ -232,26 +232,36 @@ session metadata behind the `i` overlay. Where real data has no better value —
 workflow subagents genuinely carry only `{"agentType":"workflow-subagent"}` —
 the fixture matches reality rather than inventing nicer labels.
 
-## The Codex fixtures are real captures
+## The other fixtures are real captures
 
-`assets/codex/` is the other kind of fixture: three real sessions, as Codex
-wrote them, each a directory shaped like `~/.codex/sessions` so discovery
-finds it the way it finds a live one:
+Everything else under `assets/claude/` and `assets/codex/` is a real session,
+as the agent wrote it, one directory each, laid out like the agent's own store
+so discovery finds it the way it finds a live one. Real, not synthetic, on
+purpose: the formats are undocumented and shift between versions, and the
+captures are the evidence for the claims the providers make.
 
-| Fixture | Frontend, version | Shape |
-| --- | --- | --- |
-| `cli-0.153.4` | Codex CLI 0.153.4, run as `codex exec` (the same binary as the interactive TUI; the file says `codex_exec`) | root + 4 subagents on the dark-mode brief the Claude demo uses; the only capture with `token_usage_record`. **The demo-grade one.** |
-| `cli-0.149.1` | Codex CLI 0.149.1 (`codex-tui`) | root + 3 subagents; no `SubAgentActivity{completed}` anywhere, so the children end by time-derived liveness. Kept as evidence for that fallback. |
-| `desktop-0.150.0` | Codex Desktop 0.150.0-alpha.8 | root + 6 subagents, the dark-mode-toggle scenario; paired `started`/`completed`; web searches and file patches both |
+They enter one way: the `verify-zoe` skill (`.claude/skills/verify-zoe/`)
+records a session from a fixed scenario, checks it, and `verify-zoe promote`
+freezes it. Promotion copies only the files zoe reads, anonymizes by text
+replacement, cuts the setup both agents copy into every session (installed
+skills, plugins, MCP servers, connectors) from records zoe never reads,
+refuses if any identifier it knows to look for is left, and writes the
+golden files. Read a new fixture's text before committing it all the same. Each fixture is
+named for the agent version and scenario (`2.1.352-agents`, `cli-0.180.0-mcp`)
+and describes itself in its own `scenario.json`: what the agent was asked to
+do and what zoe must show. A fixture is never updated; a format change gets a
+new one, and an old one is deleted once nobody can still have sessions in that
+format.
 
-Real, not synthetic, on purpose: the format is undocumented and shifts between
-versions, and the three fixtures are the evidence for every claim the provider
-makes (`src/provider/codex/`). They are trimmed of what the provider never reads
-and anonymized, never restructured. Only `cli-0.153.4` doubles as a demo asset
-(`codex.tape` records it); the other two are test evidence and nothing else.
+The three Codex fixtures without a `scenario.json` predate the skill and were
+captured by hand: `cli-0.153.4` (the demo-grade one, recorded by `codex.tape`),
+`cli-0.149.1` (no `SubAgentActivity{completed}`, so its children end by
+time-derived liveness; kept as evidence for that fallback) and
+`desktop-0.150.0` (Codex Desktop).
 
-`captures_conform` (`src/provider/codex/mod.rs`) runs every directory under
-`assets/codex/` through the same conformance check as the Claude demo, with
-goldens beside each fixture. Adding a capture is a directory and
-`UPDATE_GOLDEN=1`.
+`captures_conform`, in `src/provider/claude/mod.rs` and
+`src/provider/codex/mod.rs`, runs every capture directory through the same
+conformance check as the Claude demo, with the goldens beside each fixture
+(`<fixture>.model.txt`, `<fixture>.timeline.txt`). Adding a fixture changes no
+code.
 
