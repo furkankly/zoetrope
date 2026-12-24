@@ -505,7 +505,9 @@ pub fn parse_task_notification(text: &str) -> Option<TaskNotification> {
     let agent_id = tag("task-id")?.to_string();
     let status = match tag("status") {
         Some("completed") => TaskStatus::Completed,
-        Some("stopped") => TaskStatus::Stopped,
+        // `killed` is what a stopped agent reports (a TaskStop, 2.1.352
+        // capture); `stopped` is kept for older versions.
+        Some("stopped") | Some("killed") => TaskStatus::Stopped,
         Some("failed") | Some("error") => TaskStatus::Failed,
         _ => TaskStatus::Other,
     };
@@ -571,6 +573,11 @@ mod tests {
         assert_eq!(
             parse_task_notification(&completed).unwrap().status,
             TaskStatus::Completed
+        );
+        let killed = text.replace("stopped", "killed");
+        assert_eq!(
+            parse_task_notification(&killed).unwrap().status,
+            TaskStatus::Stopped
         );
         let weird = text.replace("stopped", "paused");
         assert_eq!(
