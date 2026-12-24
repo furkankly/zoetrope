@@ -207,6 +207,9 @@ fn parse_session_fully(
     // view, so a recently active session shows `running`, a long-quiet one `idle`.
     model.recompute_liveness(Some(chrono::Utc::now()));
 
+    // Which file it is, for when the same session is in more than one folder.
+    let root = session.root.path.display().to_string();
+    info.fields.insert(0, ("file".to_string(), root));
     Ok((model, info))
 }
 
