@@ -259,7 +259,7 @@ fn paths_under(projects: &[PathBuf], scope: &Scope) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in projects {
         match &scope.project {
-            Some(cwd) => dirs.push(root.join(sanitize_cwd(cwd))),
+            Some(cwd) => dirs.extend(project_dirs_in(root, &sanitize_cwd(cwd))),
             None => {
                 if let Ok(rd) = std::fs::read_dir(root) {
                     dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
@@ -333,7 +333,8 @@ pub fn classify_path(path: &Path, modified: SystemTime) -> Option<SessionFile> {
     if path.extension().is_some_and(|e| e == "jsonl") && !under_subagents {
         let session = path.file_stem()?.to_str()?;
         let key = path.parent().and_then(dir_name).unwrap_or_default();
-        return Some(file(session, FileRole::Root, ReadMode::Tail, &key));
+        let key = project_name_prefix(&key);
+        return Some(file(session, FileRole::Root, ReadMode::Tail, key));
     }
     // Walk up to a `subagents` directory whose parent is the session's
     // `<uuid>` directory, inside the project directory.
@@ -350,13 +351,14 @@ pub fn classify_path(path: &Path, modified: SystemTime) -> Option<SessionFile> {
     let session_dir = subagents.parent()?;
     let session = session_dir.file_name()?.to_str()?;
     let key = session_dir.parent().and_then(dir_name).unwrap_or_default();
+    let key = project_name_prefix(&key);
     let name = path.file_name()?.to_str()?;
     if name == "journal.jsonl" {
-        return Some(file(session, FileRole::Sidecar, ReadMode::Tail, &key));
+        return Some(file(session, FileRole::Sidecar, ReadMode::Tail, key));
     }
     if let Some(agent) = name.strip_prefix("agent-") {
         if agent.ends_with(".meta.json") {
-            return Some(file(session, FileRole::Sidecar, ReadMode::Whole, &key));
+            return Some(file(session, FileRole::Sidecar, ReadMode::Whole, key));
         }
         if agent.ends_with(".jsonl") {
             return Some(file(
@@ -365,7 +367,7 @@ pub fn classify_path(path: &Path, modified: SystemTime) -> Option<SessionFile> {
                     parent: session.to_string(),
                 },
                 ReadMode::Tail,
-                &key,
+                key,
             ));
         }
     }
@@ -411,8 +413,41 @@ pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
 }
 
 /// Claude names a project by its sanitized working directory.
+/// Compared on the first [`PROJECT_NAME_MAX`] characters, the part a long
+/// name keeps.
 pub fn project_key(cwd: &Path) -> String {
-    sanitize_cwd(cwd)
+    project_name_prefix(&sanitize_cwd(cwd)).to_string()
+}
+
+/// Claude Code cuts a project directory name longer than this and appends a
+/// hash of the full path, which is Claude's to compute. A long name is matched
+/// on the part it keeps.
+const PROJECT_NAME_MAX: usize = 200;
+
+fn project_name_prefix(name: &str) -> &str {
+    name.get(..PROJECT_NAME_MAX).unwrap_or(name)
+}
+
+/// The directories under one `projects/` that hold the project `name`: the
+/// one by that name, or for a long name, those that keep its first
+/// [`PROJECT_NAME_MAX`] characters.
+fn project_dirs_in(projects: &Path, name: &str) -> Vec<PathBuf> {
+    if name.len() <= PROJECT_NAME_MAX {
+        return vec![projects.join(name)];
+    }
+    let prefix = project_name_prefix(name);
+    std::fs::read_dir(projects)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with(prefix))
+                })
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The stream for one of the session's tailed files: which [`Source`](super::Source) it is
@@ -588,6 +623,23 @@ mod tests {
                 assert_eq!(paths_under(&projects, &scope), expected);
             }
         }
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_long_project_name_is_matched_on_the_part_claude_keeps() {
+        let tmp = scratch("claude-long");
+        let cwd = PathBuf::from(format!("/{}", "deep/".repeat(50)));
+        let name = sanitize_cwd(&cwd);
+        assert!(name.len() > PROJECT_NAME_MAX);
+        let dir = tmp.join(format!("{}-1a2b3c", &name[..PROJECT_NAME_MAX]));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = dir.join(format!("{DEFAULT_ID}.jsonl"));
+        std::fs::write(&session, "{}\n").unwrap();
+        let found = paths_under(std::slice::from_ref(&tmp), &Scope::project(&cwd));
+        assert_eq!(found, vec![session.clone()]);
+        let file = classify_path(&session, SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(file.project_key, project_key(&cwd));
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
