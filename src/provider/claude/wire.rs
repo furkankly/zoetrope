@@ -395,13 +395,50 @@ pub struct SystemEntry {
     pub subtype: Option<String>,
 }
 
-/// An `attachment` entry. Not graph material.
+/// An `attachment` entry. Graph material only as a [`QueuedCommand`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct AttachmentEntry {
     #[serde(flatten)]
     pub envelope: Envelope,
     #[serde(default)]
     pub attachment: Option<serde_json::Value>,
+}
+
+impl AttachmentEntry {
+    /// The input this attachment delivers, if it is a `queued_command`.
+    ///
+    /// Input that arrives while a turn is running (a prompt typed mid-turn, a
+    /// peer's message, a background agent's `<task-notification>`) is
+    /// absorbed into that turn. It then gets no `user` line at all: the
+    /// attachment is the only record of it, written next to a
+    /// `queue-operation` `remove` with `reason: "absorbed_mid_turn"` (usually
+    /// just before it), and dated when the input was queued, not when the
+    /// turn absorbed it. Real captures, 2.1.317 to
+    /// 2.1.352: 374 of them, none repeated as a `user` line.
+    pub fn queued_command(&self) -> Option<QueuedCommand<'_>> {
+        let a = self.attachment.as_ref()?;
+        if a.get("type")?.as_str()? != "queued_command" {
+            return None;
+        }
+        Some(QueuedCommand {
+            text: a.get("prompt")?.as_str()?,
+            author: a
+                .get("origin")
+                .and_then(|o| o.get("kind"))
+                .and_then(serde_json::Value::as_str),
+        })
+    }
+}
+
+/// A `queued_command` attachment's input. Borrowed from the entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedCommand<'a> {
+    /// The input as text. An image-only prompt carries a list instead, and is
+    /// not read.
+    pub text: &'a str,
+    /// `origin.kind`: `human`, `peer` or `task-notification`, the same
+    /// discriminator a `user` line carries.
+    pub author: Option<&'a str>,
 }
 
 /// The `ai-title` flat metadata entry — provides the session title.
@@ -480,8 +517,9 @@ pub enum TaskStatus {
 
 /// A parsed `<task-notification>` — the async background-agent system's terminal
 /// report for a subagent, delivered to the MAIN transcript when the agent
-/// finishes or is stopped. It arrives embedded in a `user` entry's string
-/// content (there is no dedicated entry `type`), so it must be sniffed.
+/// finishes or is stopped. It arrives as text, never as a dedicated entry
+/// `type`, so it must be sniffed: in a `user` entry's string content, or in a
+/// [`QueuedCommand`] when it was absorbed mid-turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskNotification {
     pub agent_id: String,
