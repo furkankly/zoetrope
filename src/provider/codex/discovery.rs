@@ -285,6 +285,20 @@ fn from_meta(path: &Path, meta: &SessionMeta, modified: SystemTime) -> Option<Se
     })
 }
 
+/// The store a rollout is in: its home's archive, or the `sessions/` above its
+/// `YYYY/MM/DD`.
+pub fn store_of(rollout: &Path) -> PathBuf {
+    let Some(dir) = rollout.parent() else {
+        return PathBuf::new();
+    };
+    let store = if is_archived(rollout) {
+        dir
+    } else {
+        dir.ancestors().nth(3).unwrap_or(dir)
+    };
+    store.to_path_buf()
+}
+
 /// Where the rest of a file's session is. From a root: rollouts between its
 /// day and the day of its last write, since a child is spawned while the
 /// root runs and the root writes after every spawn. From a child: every
