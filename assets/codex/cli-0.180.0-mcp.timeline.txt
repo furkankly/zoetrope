@@ -1,0 +1,40 @@
+2026-12-24T16:46:10.175+00:00  Agent@main
+2026-12-24T16:46:10.494+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.370+00:00  Activity@main
+2026-12-24T16:46:11.375+00:00  Model@main
+2026-12-24T16:46:11.376+00:00  Model@main
+2026-12-24T16:46:11.412+00:00  Activity@main
+2026-12-24T16:46:11.413+00:00  Prompt@main
+2026-12-24T16:46:14.475+00:00  Activity@main
+2026-12-24T16:46:14.476+00:00  Activity@main
+2026-12-24T16:46:15.020+00:00  ToolStart@main
+2026-12-24T16:46:15.117+00:00  ToolStart@main ToolEnd@main
+2026-12-24T16:46:15.121+00:00  ToolEnd@main
+2026-12-24T16:46:15.121+00:00  Tokens@main
+2026-12-24T16:46:16.191+00:00  ToolStart@main
+2026-12-24T16:46:16.194+00:00  ToolStart@main ToolEnd@main
+2026-12-24T16:46:16.195+00:00  ToolEnd@main
+2026-12-24T16:46:16.196+00:00  Tokens@main
+2026-12-24T16:46:17.210+00:00  ToolStart@main
+2026-12-24T16:46:17.214+00:00  ToolStart@main ToolEnd@main
+2026-12-24T16:46:17.236+00:00  ToolEnd@main
+2026-12-24T16:46:17.236+00:00  Tokens@main
+2026-12-24T16:46:18.307+00:00  ToolStart@main
+2026-12-24T16:46:18.316+00:00  ToolStart@main ToolEnd@main
+2026-12-24T16:46:18.317+00:00  ToolEnd@main
+2026-12-24T16:46:18.317+00:00  Tokens@main
+2026-12-24T16:46:19.319+00:00  Activity@main
+2026-12-24T16:46:19.320+00:00  Activity@main
+2026-12-24T16:46:20.740+00:00  ToolStart@main
+2026-12-24T16:46:20.784+00:00  ToolStart@main ToolEnd@main
+2026-12-24T16:46:20.788+00:00  ToolEnd@main
+2026-12-24T16:46:20.789+00:00  Tokens@main
+2026-12-24T16:46:22.483+00:00  Activity@main
+2026-12-24T16:46:22.484+00:00  Reasoning@main
+2026-12-24T16:46:22.485+00:00  Tokens@main
+2026-12-24T16:46:22.575+00:00  Activity@main

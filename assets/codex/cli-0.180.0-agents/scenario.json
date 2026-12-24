@@ -1,0 +1,32 @@
+{
+ "agent": "codex",
+ "summary": "two subagents spawned in parallel, one failed command in a child",
+ "guards": {
+  "subagents": "each child rollout (thread_source subagent) becomes one subagent under its parent",
+  "status done": "SubAgentActivity completed ends a child",
+  "no running": "a child whose completion zoe missed stays running",
+  "errors": "a non-zero exit inside a child is a failed tool call"
+ },
+ "seed": {
+  "data/a.txt": "one\ntwo\nthree\n",
+  "data/b.txt": "alpha\nbeta\n",
+  "README.md": "# notes\nA tiny fixture project for zoe verification.\n"
+ },
+ "timeout_s": 900,
+ "prompt": "This is a verification run. Do exactly this, then stop. Do not edit any files.\n1. Spawn two subagents in parallel and wait for both.\n   - Agent \"counter\": count the lines of each .txt file under data/ with a shell command and report the counts.\n   - Agent \"prober\": run `cat missing.txt` (it fails; that is expected, do not retry), then list the project's files with a shell command, and report both.\n2. When both have finished, run `wc -l README.md` yourself.\n3. Reply with one sentence summarizing what the agents found.",
+ "expect": {
+  "subagents": 2,
+  "statuses_min": {
+   "done": 2
+  },
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "errors_min": 1
+ },
+ "captured": {
+  "agent_version": "codex-cli 0.180.0",
+  "on": "2026-12-24"
+ }
+}

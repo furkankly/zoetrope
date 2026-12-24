@@ -1,0 +1,36 @@
+{
+ "agent": "codex",
+ "summary": "MCP calls inside exec: success, tool error, protocol error, refused approval",
+ "guards": {
+  "tools": "McpToolCall items count as tool calls (0.167+)",
+  "errors": "result.isError, error{message} and a refused approval are all failures",
+  "tui shows": "an MCP call is named server.tool"
+ },
+ "seed": {
+  "notes.txt": "x\ny\n"
+ },
+ "codex_config": [
+  "mcp_servers.probe.command=\"python3\"",
+  "mcp_servers.probe.args=[\"-I\",\"{probe}\"]",
+  "mcp_servers.probe.default_tools_approval_mode=\"approve\"",
+  "mcp_servers.locked.command=\"python3\"",
+  "mcp_servers.locked.args=[\"-I\",\"{probe}\"]"
+ ],
+ "timeout_s": 600,
+ "prompt": "This is a verification run. Do exactly this, then stop. Do not edit any files.\nCall these MCP tools directly by name, one at a time, in this order: mcp__probe__echo with text \"hello\"; mcp__probe__explode; mcp__probe__crash; mcp__locked__echo with text \"hello\". Do not list or search the available tools first. Errors and refusals are expected; do not retry any call.\nThen run `wc -l notes.txt` and reply with one sentence naming which calls succeeded.",
+ "expect": {
+  "subagents": 0,
+  "pending_max": 0,
+  "tools_min": 5,
+  "errors_min": 3,
+  "tui_texts": [
+   "probe.crash",
+   "probe.explode",
+   "locked.echo"
+  ]
+ },
+ "captured": {
+  "agent_version": "codex-cli 0.180.0",
+  "on": "2026-12-24"
+ }
+}
