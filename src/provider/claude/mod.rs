@@ -4,7 +4,8 @@
 //!
 //! What this module knows that the model must not: which tools spawn agents
 //! (`Agent`, `Workflow`), that a `<task-notification>` is an agent's terminal
-//! report smuggled through a user message, that `origin.kind` separates a human
+//! report smuggled through a user message (or, absorbed mid-turn, through a
+//! `queued_command` attachment and nothing else), that `origin.kind` separates a human
 //! prompt from injected text, that a `meta.json` names a fork as interactive,
 //! and how to render each tool's input as a one-line summary.
 //!
@@ -23,8 +24,8 @@ use crate::fact::{AgentKind, AgentStatus, Fact, FactKind, Outcome, Statement};
 use crate::provider::summary::{short_path, truncate_summary};
 use crate::state::session::MAIN_ID;
 use wire::{
-    AgentToolInput, ContentBlock, Entry, SubagentMeta, TaskStatus, UserContent, UserContentBlock,
-    is_spawn_tool, parse_line, parse_task_notification,
+    AgentToolInput, ContentBlock, Entry, SubagentMeta, TaskNotification, TaskStatus, UserContent,
+    UserContentBlock, is_spawn_tool, parse_line, parse_task_notification,
 };
 
 /// Which file a line came from. Claude spreads one session over a main
@@ -261,13 +262,7 @@ pub fn facts(source: &Source, entry: &Entry) -> Vec<Fact> {
             // first two are facts; injected notices are nothing.
             if is_main && let Some(text) = e.prompt_text() {
                 if let Some(tn) = parse_task_notification(text) {
-                    if let Some(status) = terminal_status(tn.status) {
-                        out.push(Fact {
-                            agent: Some(tn.agent_id),
-                            ts,
-                            kind: FactKind::Ended(status),
-                        });
-                    }
+                    out.extend(ended(tn, ts));
                 } else if e.is_human_prompt() {
                     out.push(Fact {
                         agent: Some(owner.clone()),
@@ -335,7 +330,24 @@ pub fn facts(source: &Source, entry: &Entry) -> Vec<Fact> {
             }
         }
         Entry::FileHistorySnapshot(_) => out.push(meta(FactKind::Tally("file edits".into()))),
-        // System, attachment, `started` ledgers, unknown: nothing is stated.
+        // Input absorbed mid-turn has no `user` line, so its attachment states
+        // what that line would have. Main-thread only, as there.
+        Entry::Attachment(e) if matches!(source, Source::Main) => {
+            if let Some(q) = e.queued_command() {
+                let ts = e.envelope.timestamp;
+                if let Some(tn) = parse_task_notification(q.text) {
+                    out.extend(ended(tn, ts));
+                } else if q.author == Some("human") {
+                    out.push(Fact {
+                        agent: Some(MAIN_ID.to_string()),
+                        ts,
+                        kind: FactKind::Prompt(q.text.to_string()),
+                    });
+                }
+            }
+        }
+        // System, other attachments, `started` ledgers, unknown: nothing is
+        // stated.
         _ => {}
     }
     out
@@ -382,6 +394,16 @@ fn ensure_activity(out: &mut Vec<Fact>, owner: &str, ts: Option<DateTime<Utc>>) 
             kind: FactKind::Activity,
         });
     }
+}
+
+/// The agent a `<task-notification>` reports on has ended, if its status says
+/// how.
+fn ended(tn: TaskNotification, ts: Option<DateTime<Utc>>) -> Option<Fact> {
+    terminal_status(tn.status).map(|status| Fact {
+        agent: Some(tn.agent_id),
+        ts,
+        kind: FactKind::Ended(status),
+    })
 }
 
 /// A `<task-notification>` status the model can act on. An unrecognised status
@@ -506,6 +528,61 @@ mod tests {
             streams
         };
         crate::provider::harness::conform("claude", "demo", streams);
+    }
+
+    /// A `queued_command` attachment as Claude Code 2.1.352 writes one for
+    /// input absorbed mid-turn, trimmed from a real capture.
+    fn queued(origin: &str, prompt: &str) -> Entry {
+        let line = serde_json::json!({
+            "parentUuid": "p0", "isSidechain": false, "type": "attachment",
+            "uuid": "u1", "timestamp": "2026-12-24T15:29:06.291Z",
+            "sessionId": "s", "version": "2.1.352",
+            "attachment": {
+                "type": "queued_command", "prompt": prompt,
+                "commandMode": if origin == "human" { "prompt" } else { origin },
+                "origin": { "kind": origin },
+                "timestamp": "2026-12-24T15:29:06.291Z",
+            },
+        });
+        parse_line(&line.to_string()).expect("parses")
+    }
+
+    #[test]
+    fn absorbed_task_notification_ends_its_agent() {
+        // A TaskStop'd background agent: its only report is the attachment.
+        let entry = queued(
+            "task-notification",
+            "<task-notification>\n<task-id>a920d6a6629dc37da</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n<status>killed</status>\n<summary>Agent \"sleeper\" was stopped by Claude</summary>\n</task-notification>",
+        );
+        let facts = facts(&Source::Main, &entry);
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].agent.as_deref(), Some("a920d6a6629dc37da"));
+        assert!(facts[0].ts.is_some());
+        assert!(matches!(
+            facts[0].kind,
+            FactKind::Ended(AgentStatus::Stopped)
+        ));
+    }
+
+    #[test]
+    fn absorbed_human_prompt_is_a_prompt() {
+        let entry = queued("human", "also check the README");
+        let facts = facts(&Source::Main, &entry);
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].agent.as_deref(), Some(MAIN_ID));
+        assert!(matches!(&facts[0].kind, FactKind::Prompt(p) if p == "also check the README"));
+    }
+
+    #[test]
+    fn absorbed_input_states_nothing_else() {
+        // A peer's message is injected text, not a prompt.
+        assert!(facts(&Source::Main, &queued("peer", "hello from a peer")).is_empty());
+        // Off the main transcript, as for a `user` line.
+        let sub = Source::Sub("a5d2d86e5336af2a8".into());
+        assert!(facts(&sub, &queued("human", "typed")).is_empty());
+        // Any other attachment stays silent.
+        let other = r#"{"type":"attachment","timestamp":"2026-12-24T15:29:06.291Z","attachment":{"type":"date","date":"2026-12-24"}}"#;
+        assert!(facts(&Source::Main, &parse_line(other).unwrap()).is_empty());
     }
 
     #[test]
