@@ -953,9 +953,9 @@ dependencies = [
 
 [[package]]
 name = "rataflow"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37bbb54f8b326976a8ebc3efb0f6937325fb68a267d121eb6ef6803429f2f113"
+checksum = "a83c1651cd27adc90cdb6cdc1a164a4d2c1228255b7baffe98fe379264b2fab9"
 dependencies = [
  "ratatui",
  "rust-sugiyama",
