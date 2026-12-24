@@ -1,0 +1,3 @@
+  ◌ [main] codex  (idle) — id=main
+      model: gpt-6-luna
+      tools: 10 (7✓ 3✗ 0⏳)   tokens: 341
