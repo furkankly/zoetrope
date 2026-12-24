@@ -535,6 +535,23 @@ fn workflow_of(path: &Path) -> Option<String> {
     None
 }
 
+/// The `projects/` a file of a session is in: above the project directory
+/// that holds `<uuid>.jsonl` and `<uuid>/subagents/`.
+pub fn store_of(path: &Path) -> PathBuf {
+    let session_dir = path
+        .ancestors()
+        .find(|d| d.file_name().is_some_and(|n| n == "subagents"))
+        .and_then(Path::parent);
+    let key_dir = match session_dir {
+        Some(dir) => dir.parent(),
+        None => path.parent(),
+    };
+    key_dir
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
 /// The root transcript of the session a non-root file belongs to:
 /// `<key>/<uuid>.jsonl` for anything under `<key>/<uuid>/subagents/`.
 fn root_of(path: &Path) -> Option<PathBuf> {

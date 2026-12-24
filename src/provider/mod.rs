@@ -307,8 +307,9 @@ pub enum OpenError {
     /// The file is a session's, but its session has no root file to be found.
     Orphan(PathBuf),
     NotFound(Target),
-    /// The id prefix matched more than one session.
-    Ambiguous(Vec<String>),
+    /// The id prefix matched more than one session: each one's id and root
+    /// file. One id can be in two stores.
+    Ambiguous(Vec<(String, PathBuf)>),
 }
 
 impl std::fmt::Display for OpenError {
@@ -323,7 +324,13 @@ impl std::fmt::Display for OpenError {
             OpenError::NotFound(Target::Here(cwd)) => {
                 write!(f, "no session for {}", cwd.display())
             }
-            OpenError::Ambiguous(ids) => write!(f, "ambiguous id, matches: {}", ids.join(", ")),
+            OpenError::Ambiguous(hits) => {
+                write!(f, "ambiguous id, matches:")?;
+                for (id, root) in hits {
+                    write!(f, "\n  {id}  {}", root.display())?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -380,6 +387,17 @@ impl Provider {
         }
     }
 
+    /// The provider's folder that holds this file's whole session: Claude's
+    /// `projects/`, a Codex home's `sessions/` or `archived_sessions/`. A
+    /// session is one id in one store: the same id in two stores, a copied
+    /// folder or two accounts', is two sessions. Pure path logic.
+    pub(crate) fn store(self, path: &Path) -> PathBuf {
+        match self {
+            Provider::Claude => claude::discovery::store_of(path),
+            Provider::Codex => codex::discovery::store_of(path),
+        }
+    }
+
     /// A parser for one of this provider's tailed files.
     pub fn stream_for(self, file: &SessionFile) -> Stream {
         match self {
@@ -403,19 +421,19 @@ impl Provider {
 // The core: assemble, sweep, open
 // ---------------------------------------------------------------------------
 
-/// Group files into sessions. A group without a root file is not a session
-/// and is dropped. Newest first.
+/// Group files into sessions, by provider, store and session id. A group
+/// without a root file is not a session and is dropped. Newest first.
 pub fn assemble(files: Vec<SessionFile>) -> Vec<Session> {
     use std::collections::BTreeMap;
-    let mut groups: BTreeMap<(Provider, String), Vec<SessionFile>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Provider, PathBuf, String), Vec<SessionFile>> = BTreeMap::new();
     for f in files {
         groups
-            .entry((f.provider, f.session.clone()))
+            .entry((f.provider, f.provider.store(&f.path), f.session.clone()))
             .or_default()
             .push(f);
     }
     let mut out = Vec::new();
-    for ((provider, id), mut group) in groups {
+    for ((provider, _, id), mut group) in groups {
         let Some(root_at) = group.iter().position(|f| f.role == FileRole::Root) else {
             continue;
         };
@@ -498,7 +516,7 @@ pub fn open(target: &Target, only: Option<Provider>) -> Result<Session, OpenErro
                 1 => hits.remove(0).root,
                 _ => {
                     return Err(OpenError::Ambiguous(
-                        hits.into_iter().map(|s| s.id).collect(),
+                        hits.into_iter().map(|s| (s.id, s.root.path)).collect(),
                     ));
                 }
             }
@@ -647,6 +665,68 @@ mod tests {
         assert_eq!(sessions[0].files.len(), 1);
         assert_eq!(sessions[1].id, "b");
         assert!(sessions[1].files.is_empty());
+    }
+
+    /// One id in two stores, as in a copied folder or under two accounts, is
+    /// two sessions, each with its own files; an id lookup names both roots.
+    #[test]
+    fn one_id_in_two_stores_is_two_sessions() {
+        let id = "0e599cbe-23c4-460b-b097-cbd1d6bc0e3d";
+        let f = |path: String| {
+            let mut file =
+                claude::discovery::classify_path(Path::new(&path), SystemTime::UNIX_EPOCH).unwrap();
+            file.modified = SystemTime::UNIX_EPOCH;
+            file
+        };
+        let sessions = assemble(vec![
+            f(format!("/a/projects/-w/{id}.jsonl")),
+            f(format!("/b/projects/-w/{id}.jsonl")),
+            f(format!("/b/projects/-w/{id}/subagents/agent-x.jsonl")),
+        ]);
+        assert_eq!(sessions.len(), 2);
+        let b = sessions
+            .iter()
+            .find(|s| s.root.path.starts_with("/b"))
+            .unwrap();
+        assert_eq!(b.files.len(), 1);
+        let a = sessions
+            .iter()
+            .find(|s| s.root.path.starts_with("/a"))
+            .unwrap();
+        assert!(a.files.is_empty());
+
+        let err = OpenError::Ambiguous(sessions.into_iter().map(|s| (s.id, s.root.path)).collect());
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "ambiguous id, matches:\n  {id}  {}\n  {id}  {}",
+                Path::new(&format!("/a/projects/-w/{id}.jsonl")).display(),
+                Path::new(&format!("/b/projects/-w/{id}.jsonl")).display(),
+            )
+        );
+    }
+
+    #[test]
+    fn a_store_is_the_folder_that_holds_the_whole_session() {
+        let claude = |p: &str| Provider::Claude.store(Path::new(p));
+        assert_eq!(claude("/c/projects/-w/u.jsonl"), Path::new("/c/projects"));
+        assert_eq!(
+            claude("/c/projects/-w/u/subagents/agent-a.jsonl"),
+            Path::new("/c/projects")
+        );
+        assert_eq!(
+            claude("/c/projects/-w/u/subagents/workflows/wf/journal.jsonl"),
+            Path::new("/c/projects")
+        );
+        let codex = |p: &str| Provider::Codex.store(Path::new(p));
+        assert_eq!(
+            codex("/h/sessions/2026/08/26/rollout-x.jsonl"),
+            Path::new("/h/sessions")
+        );
+        assert_eq!(
+            codex("/h/archived_sessions/rollout-x.jsonl"),
+            Path::new("/h/archived_sessions")
+        );
     }
 
     /// A live rescan reads the head of an unrelated rollout once, not on
