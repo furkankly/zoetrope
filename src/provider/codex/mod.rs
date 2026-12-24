@@ -11,8 +11,8 @@
 //! What this module knows that the model must not: that `spawn_agent` spawns
 //! and `wait_agent` only waits (its output names nobody and is never an
 //! ending); that the `exec` tool is a program whose real operations surface
-//! as `item_completed` items with their own ids and exit codes, so both layers
-//! are stated; that `Script completed` at the head of an `exec` output is its
+//! as `item_completed` items with their own ids and outcomes (shell
+//! commands, patches, MCP calls), so both layers are stated; that `Script completed` at the head of an `exec` output is its
 //! verdict; that `task_started`/`task_complete` are turn boundaries, not an
 //! agent's lifetime; that `SubAgentActivity{completed}` is the one record that
 //! observes a child's end, and that some versions never write it.
@@ -356,6 +356,25 @@ impl Stream {
                 };
                 ran(&f.id, "apply_patch".into(), summary, outcome);
             }
+            Item::McpToolCall(m) => {
+                // As Codex prints it: `server.tool`, arguments beside.
+                let name = match (&m.server, &m.tool) {
+                    (Some(server), Some(tool)) => format!("{server}.{tool}"),
+                    (None, Some(tool)) => tool.clone(),
+                    _ => "mcp".into(),
+                };
+                let summary = m
+                    .arguments
+                    .as_ref()
+                    .filter(|a| !a.as_object().is_some_and(|o| o.is_empty()))
+                    .map(|a| truncate_summary(&a.to_string()));
+                let outcome = if m.failed() {
+                    Outcome::Err
+                } else {
+                    Outcome::Ok
+                };
+                ran(&m.id, name, summary, outcome);
+            }
             Item::SubAgentActivity(a) => {
                 let Some(child) = &a.agent_thread_id else {
                     return;
@@ -631,6 +650,51 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn mcp_calls_inside_exec_are_tool_calls() {
+        // The four outcomes of a 0.180 capture against a probe server.
+        let mut s = Stream::new();
+        s.push(r#"{"ordinal":0,"type":"session_meta","payload":{"id":"a","session_id":"a","source":"exec","thread_source":"user","cli_version":"0.180.0"}}"#);
+        let mut call = |item: &str| {
+            let line = format!(
+                r#"{{"timestamp":"2026-12-24T15:29:20.309Z","ordinal":9,"type":"event_msg","payload":{{"type":"item_completed","thread_id":"a","turn_id":"t","item":{item},"started_at_ms":1798126160309,"completed_at_ms":1798126160316}}}}"#
+            );
+            let st = s.push(&line).unwrap();
+            let (start, end) = (&st.facts[0].kind, &st.facts[1].kind);
+            let FactKind::ToolStart { name, summary, .. } = start else {
+                panic!("not a start: {start:?}")
+            };
+            let FactKind::ToolEnd { outcome, .. } = end else {
+                panic!("not an end: {end:?}")
+            };
+            (name.clone(), summary.clone(), *outcome)
+        };
+        let ok = call(
+            r#"{"type":"McpToolCall","id":"exec-1","server":"probe","tool":"echo","arguments":{"text":"hello"},"status":"completed","result":{"content":[{"type":"text","text":"echo: hello"}],"isError":false},"duration":{"secs":0,"nanos":3143916}}"#,
+        );
+        assert_eq!(
+            ok,
+            (
+                "probe.echo".into(),
+                Some(r#"{"text":"hello"}"#.into()),
+                Outcome::Ok
+            )
+        );
+        let tool_error = call(
+            r#"{"type":"McpToolCall","id":"exec-2","server":"probe","tool":"explode","arguments":{},"status":"failed","result":{"content":[{"type":"text","text":"the probe exploded"}],"isError":true}}"#,
+        );
+        assert_eq!(tool_error, ("probe.explode".into(), None, Outcome::Err));
+        let protocol_error = call(
+            r#"{"type":"McpToolCall","id":"exec-3","server":"probe","tool":"crash","arguments":{},"status":"failed","error":{"message":"tool call error: tool call failed for `probe/crash`"}}"#,
+        );
+        assert_eq!(protocol_error.2, Outcome::Err);
+        // The error alone is enough, whatever the status says.
+        let refused = call(
+            r#"{"type":"McpToolCall","id":"exec-4","server":"probe","tool":"echo","arguments":{"text":"hello"},"error":{"message":"MCP tool call cancelled: interactive approval is unavailable in exec mode"}}"#,
+        );
+        assert_eq!(refused.2, Outcome::Err);
     }
 
     #[test]

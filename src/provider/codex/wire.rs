@@ -388,6 +388,9 @@ pub enum Item {
     Extension(Extension),
     /// A patch applied to files.
     FileChange(FileChange),
+    /// An MCP tool call. From 0.167 an MCP tool runs inside `exec` and
+    /// surfaces only here, like a shell command does.
+    McpToolCall(McpToolCall),
     /// A spawned agent's lifecycle, seen from the spawner: `started`,
     /// `interacted`, `completed`. `id` is the spawning call's id.
     SubAgentActivity(SubAgentActivity),
@@ -463,6 +466,41 @@ pub struct FileChange {
     #[serde(default)]
     pub changes: serde_json::Map<String, serde_json::Value>,
     pub status: Option<String>,
+}
+
+/// Every outcome seen on 0.175 to 0.180, success first: `status: "completed"`
+/// with `result.isError: false`; `status: "failed"` with `result.isError:
+/// true` (the tool reported an error); `status: "failed"` with `error:
+/// {message}` and no `result` (a protocol error, or approval refused).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct McpToolCall {
+    pub id: Option<String>,
+    /// The server's name as configured, not as it reports itself.
+    pub server: Option<String>,
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub arguments: Option<serde_json::Value>,
+    /// `completed`, `failed`.
+    pub status: Option<String>,
+    #[serde(default)]
+    pub result: Option<McpResult>,
+    #[serde(default)]
+    pub error: Option<serde_json::Value>,
+}
+
+impl McpToolCall {
+    /// Whether the call failed, by any of the three signs.
+    pub fn failed(&self) -> bool {
+        self.status.as_deref() == Some("failed")
+            || self.result.as_ref().and_then(|r| r.is_error) == Some(true)
+            || self.error.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct McpResult {
+    #[serde(rename = "isError", default)]
+    pub is_error: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
