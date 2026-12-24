@@ -89,6 +89,11 @@ pane gets Herdr's environment, so set them where you start Herdr, for example in
 your shell profile, and restart Herdr's server to pick them up. The zoetrope
 README has the details: [sessions in other folders](../README.md#sessions-in-other-folders).
 
+Herdr learns a session from the hook it installs into the agent's folder, so an
+agent with its own folder needs the integration there too:
+`CLAUDE_CONFIG_DIR=~/.claude-work herdr integration install claude`, or
+`CODEX_HOME=... herdr integration install codex`.
+
 ## Keys inside the graph
 
 Herdr sees the prefix chord first and everything else reaches the pane, in
