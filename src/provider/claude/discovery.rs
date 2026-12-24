@@ -251,15 +251,21 @@ use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 /// directory when the scope names a working directory. Only roots: a
 /// session's other files are found from its root.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    paths_under(&projects_dirs(&System, managed_dir().as_deref()), scope)
+    let projects = projects_dirs(&System, managed_dir().as_deref());
+    let project = scope
+        .project
+        .as_deref()
+        .map(|cwd| project_name(&System, cwd));
+    paths_under(&projects, scope, project.as_deref())
 }
 
-/// [`all_paths`] over the given `projects/` directories.
-fn paths_under(projects: &[PathBuf], scope: &Scope) -> Vec<PathBuf> {
+/// [`all_paths`] over the given `projects/` directories, `project` naming the
+/// scope's project directory.
+fn paths_under(projects: &[PathBuf], scope: &Scope, project: Option<&str>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in projects {
-        match &scope.project {
-            Some(cwd) => dirs.extend(project_dirs_in(root, &sanitize_cwd(cwd))),
+        match project {
+            Some(name) => dirs.extend(project_dirs_in(root, name)),
             None => {
                 if let Ok(rd) = std::fs::read_dir(root) {
                     dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
@@ -412,11 +418,31 @@ pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
     out
 }
 
-/// Claude names a project by its sanitized working directory.
-/// Compared on the first [`PROJECT_NAME_MAX`] characters, the part a long
-/// name keeps.
+/// Claude names a project by its directory under `projects/` ([`project_name`]),
+/// compared on the first [`PROJECT_NAME_MAX`] characters, the part a long name
+/// keeps.
 pub fn project_key(cwd: &Path) -> String {
-    project_name_prefix(&sanitize_cwd(cwd)).to_string()
+    project_name_prefix(&project_name(&System, cwd)).to_string()
+}
+
+/// The directory name Claude Code stores the project at `cwd` under: its
+/// sanitized path, or `CLAUDE_CODE_PROJECT_DIR_NAME` when Claude Code would
+/// use it. That is read only from the environment, only beside a
+/// `CLAUDE_CONFIG_DIR`, and only when it is 1 to 64 letters, digits, `-` or
+/// `_`.
+fn project_name(env: &impl Env, cwd: &Path) -> String {
+    env.nonempty("CLAUDE_CONFIG_DIR")
+        .and(env.var("CLAUDE_CODE_PROJECT_DIR_NAME"))
+        .and_then(|name| name.into_string().ok())
+        .filter(|name| is_project_dir_name(name))
+        .unwrap_or_else(|| sanitize_cwd(cwd))
+}
+
+fn is_project_dir_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Claude Code cuts a project directory name longer than this and appends a
@@ -620,7 +646,8 @@ mod tests {
         ] {
             let projects = projects_dirs(&env, None);
             for scope in [Scope::ALL, Scope::project(&cwd)] {
-                assert_eq!(paths_under(&projects, &scope), expected);
+                let project = scope.project.as_deref().map(sanitize_cwd);
+                assert_eq!(paths_under(&projects, &scope, project.as_deref()), expected);
             }
         }
         std::fs::remove_dir_all(&tmp).unwrap();
@@ -636,11 +663,36 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let session = dir.join(format!("{DEFAULT_ID}.jsonl"));
         std::fs::write(&session, "{}\n").unwrap();
-        let found = paths_under(std::slice::from_ref(&tmp), &Scope::project(&cwd));
+        let found = paths_under(
+            std::slice::from_ref(&tmp),
+            &Scope::project(&cwd),
+            Some(&name),
+        );
         assert_eq!(found, vec![session.clone()]);
         let file = classify_path(&session, SystemTime::UNIX_EPOCH).unwrap();
         assert_eq!(file.project_key, project_key(&cwd));
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn project_dir_name_counts_only_where_claude_reads_it() {
+        let cwd = Path::new("/work/app");
+        let named = |name: &str| {
+            Fake::home("/h")
+                .var("CLAUDE_CONFIG_DIR", "/c")
+                .var("CLAUDE_CODE_PROJECT_DIR_NAME", name)
+        };
+        assert_eq!(project_name(&named("tenant_a-1"), cwd), "tenant_a-1");
+        // Not beside a CLAUDE_CONFIG_DIR, or not a name Claude Code takes.
+        let alone = Fake::home("/h").var("CLAUDE_CODE_PROJECT_DIR_NAME", "work");
+        for env in [
+            alone,
+            named(""),
+            named("a/b"),
+            named("x".repeat(65).as_str()),
+        ] {
+            assert_eq!(project_name(&env, cwd), "-work-app");
+        }
     }
 
     // --- Sanitization ------------------------------------------------------
