@@ -494,40 +494,78 @@ mod tests {
             return;
         };
         let main = root.join("demo.jsonl");
-        let streams = || {
-            let file = |path: &std::path::Path, source: Source| -> Vec<Statement> {
-                let text = std::fs::read_to_string(path).unwrap();
-                let mut stream = Stream::new(source);
-                text.lines().filter_map(|l| stream.push(l)).collect()
-            };
-            let mut streams = vec![file(&main, Source::Main)];
-            let subs = discovery::subagents_dir(&main).unwrap();
-            let agent = |f: discovery::SubagentFile| -> Vec<Statement> {
-                let mut s = Vec::new();
-                if let Some(meta) = std::fs::read_to_string(&f.meta)
-                    .ok()
-                    .and_then(|t| wire::parse_meta(&t))
-                {
-                    s.push(Stream::meta(&f.agent_id, f.workflow.as_deref(), &meta));
+        crate::provider::harness::conform("claude", "demo", || session_streams(&main));
+    }
+
+    /// Every capture under `assets/claude/`: a directory holding one main
+    /// transcript, with its subagents beside it as Claude Code lays them out.
+    /// The demo's own `demo/` directory holds no transcript and is skipped.
+    #[test]
+    fn captures_conform() {
+        let Some(root) = crate::provider::harness::fixture_dir("claude") else {
+            return;
+        };
+        let mut fixtures: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .filter_map(|dir| {
+                let mains: Vec<_> = std::fs::read_dir(&dir)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+                    .collect();
+                let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+                match mains.as_slice() {
+                    [] => None,
+                    [main] => Some((name, main.clone())),
+                    _ => panic!("{name}: more than one main transcript"),
                 }
-                s.extend(file(&f.transcript, Source::Sub(f.agent_id.clone())));
-                s
-            };
-            for f in discovery::scan_subagent_files(&subs, None) {
+            })
+            .collect();
+        fixtures.sort();
+        for (name, main) in fixtures {
+            crate::provider::harness::conform("claude", &name, || session_streams(&main));
+        }
+    }
+
+    /// The statements of a session on disk: the main transcript, then each
+    /// subagent (its meta first), then each workflow's agents and journal.
+    fn session_streams(main: &std::path::Path) -> Vec<Vec<Statement>> {
+        let file = |path: &std::path::Path, source: Source| -> Vec<Statement> {
+            let text = std::fs::read_to_string(path).unwrap();
+            let mut stream = Stream::new(source);
+            text.lines().filter_map(|l| stream.push(l)).collect()
+        };
+        let mut streams = vec![file(main, Source::Main)];
+        let Some(subs) = discovery::subagents_dir(main).filter(|d| d.is_dir()) else {
+            return streams;
+        };
+        let agent = |f: discovery::SubagentFile| -> Vec<Statement> {
+            let mut s = Vec::new();
+            if let Some(meta) = std::fs::read_to_string(&f.meta)
+                .ok()
+                .and_then(|t| wire::parse_meta(&t))
+            {
+                s.push(Stream::meta(&f.agent_id, f.workflow.as_deref(), &meta));
+            }
+            s.extend(file(&f.transcript, Source::Sub(f.agent_id.clone())));
+            s
+        };
+        for f in discovery::scan_subagent_files(&subs, None) {
+            streams.push(agent(f));
+        }
+        for wf in discovery::scan_workflow_ids(&subs) {
+            for f in discovery::scan_subagent_files(&discovery::workflow_dir(&subs, &wf), Some(&wf))
+            {
                 streams.push(agent(f));
             }
-            for wf in discovery::scan_workflow_ids(&subs) {
-                for f in
-                    discovery::scan_subagent_files(&discovery::workflow_dir(&subs, &wf), Some(&wf))
-                {
-                    streams.push(agent(f));
-                }
-                let journal = discovery::workflow_journal(&subs, &wf);
-                streams.push(file(&journal, Source::Ledger(wf.clone())));
-            }
-            streams
-        };
-        crate::provider::harness::conform("claude", "demo", streams);
+            let journal = discovery::workflow_journal(&subs, &wf);
+            streams.push(file(&journal, Source::Ledger(wf.clone())));
+        }
+        streams
     }
 
     /// A `queued_command` attachment as Claude Code 2.1.352 writes one for
