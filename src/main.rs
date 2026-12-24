@@ -240,7 +240,9 @@ async fn run_tui(cli: Cli) -> Result<()> {
 
     let target = match target {
         Some(t) => resolve_target(t)?,
-        None => Target::Here(std::env::current_dir().context("resolving current directory")?),
+        None => Target::Here(project_path(
+            std::env::current_dir().context("resolving current directory")?,
+        )),
     };
     let (session_id, mode, replay, speed) = match &target {
         // A concrete file, or a stored session by id → bulk-load + tail. Paced
@@ -282,6 +284,23 @@ async fn run_tui(cli: Cli) -> Result<()> {
     tui::run(app, tail_tx, ui_rx).await
 }
 
+/// A project directory as the agents record it. On Unix that is the path with
+/// every symlink resolved, as `getcwd` reports a working directory: Claude
+/// Code names a project's folder after it (`/tmp/x` is recorded as
+/// `/private/tmp/x` on macOS), so `.`, a relative path, or a path through a
+/// symlink would name a folder that never fills. Windows reports a working
+/// directory as the shell has it, mapped drive or junction included, so there
+/// the path is only made absolute: resolving it would turn `Z:\proj` into the
+/// share behind it, a folder the agents never name. Falls back to the path as
+/// given if it cannot be resolved.
+fn project_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    let resolved = std::path::absolute(&path);
+    #[cfg(not(windows))]
+    let resolved = std::fs::canonicalize(&path);
+    resolved.unwrap_or(path)
+}
+
 /// What a positional argument means: an existing file is a session's file, an
 /// existing directory is a project to follow, anything shaped like a path
 /// that does not exist is a typo, and the rest is a session id or a prefix
@@ -292,7 +311,7 @@ fn resolve_target(arg: String) -> Result<Target> {
         return Ok(Target::Path(path));
     }
     if path.is_dir() {
-        return Ok(Target::Here(path));
+        return Ok(Target::Here(project_path(path)));
     }
     if path.components().count() > 1 || path.extension().is_some() {
         bail!("not found: {}", path.display());
@@ -454,6 +473,28 @@ mod tests {
             matches!(resolve_target("01a03eb1".into()), Ok(Target::Id(id)) if id == "01a03eb1")
         );
         assert!(matches!(resolve_target(".".into()), Ok(Target::Here(_))));
+    }
+
+    #[test]
+    fn a_directory_resolves_to_the_path_the_agents_record() {
+        let dir = std::env::temp_dir().join(format!("zoetrope-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        #[cfg(windows)]
+        let real = std::path::absolute(dir.join("real")).unwrap();
+        #[cfg(not(windows))]
+        let real = std::fs::canonicalize(dir.join("real")).unwrap();
+        // A path with `..` in it.
+        let dotted = format!("{}/../real", dir.join("real").display());
+        assert!(matches!(resolve_target(dotted), Ok(Target::Here(p)) if p == real));
+        // A path through a symlink.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&real, dir.join("link")).unwrap();
+            let linked = dir.join("link").display().to_string();
+            assert!(matches!(resolve_target(linked), Ok(Target::Here(p)) if p == real));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
