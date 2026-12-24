@@ -299,8 +299,10 @@ pub enum Target {
     Here(PathBuf),
 }
 
-/// Why [`open`] found nothing.
+/// Why [`open`] found nothing. Non-exhaustive: a new way to find nothing is
+/// not a breaking change.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OpenError {
     /// Not a transcript any provider recognises.
     Unrecognized(PathBuf),
