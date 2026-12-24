@@ -75,9 +75,19 @@ The pane says why and waits for you to press enter, rather than closing on you:
 | an agent but no session id | how to install the integration, and why the agent has to be restarted |
 | no agent in the pane | a line saying to focus an agent pane |
 | an agent zoetrope does not read | the same, naming the agent |
+| an id whose transcript is in none of zoe's folders | zoe's error, naming the folders it searched |
 
 There is no fallback through the working directory. Herdr knows the session, so
 the plugin uses it or says what it got instead.
+
+## Sessions in other folders
+
+The plugin hands `zoe` the session's id, and `zoe` looks for it in the same
+folders it always does: `CLAUDE_CONFIG_DIR` or `~/.claude`, `CODEX_HOME` or
+`~/.codex`, and any listed in `ZOE_CLAUDE_DIRS` and `ZOE_CODEX_HOMES`. The graph
+pane gets Herdr's environment, so set them where you start Herdr, for example in
+your shell profile, and restart Herdr's server to pick them up. The zoetrope
+README has the details: [sessions in other folders](../README.md#sessions-in-other-folders).
 
 ## Keys inside the graph
 
