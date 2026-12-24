@@ -103,12 +103,25 @@ fn managed_dir() -> Option<PathBuf> {
     }
 }
 
-/// The `projects/` directories this machine's Claude Code keeps sessions in.
-fn projects_dirs(env: &impl Env, managed: Option<&Path>) -> Vec<PathBuf> {
-    config_dir(env, managed)
-        .map(|dir| dir.join("projects"))
-        .into_iter()
-        .collect()
+/// The Claude configuration directories to look in: the one Claude Code
+/// would use here, then those listed in `ZOE_CLAUDE_DIRS`, for sessions
+/// started with another `CLAUDE_CONFIG_DIR`.
+pub fn config_dirs(env: &impl Env, managed: Option<&Path>) -> Vec<PathBuf> {
+    distinct(
+        config_dir(env, managed)
+            .into_iter()
+            .chain(env.folders("ZOE_CLAUDE_DIRS")),
+    )
+}
+
+/// The configuration directories zoe looks in on this machine.
+pub fn homes() -> Vec<PathBuf> {
+    config_dirs(&System, managed_dir().as_deref())
+}
+
+/// The `projects/` directories of the given configuration directories.
+fn projects_dirs(config_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    config_dirs.iter().map(|dir| dir.join("projects")).collect()
 }
 
 /// Whether a filename stem is a canonical lowercase UUID (8-4-4-4-12 hex).
@@ -244,14 +257,14 @@ pub fn workflow_dir(subagents_dir: &std::path::Path, wf_id: &str) -> std::path::
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::provider::env::{Env, System};
+use crate::provider::env::{Env, System, distinct};
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 
 /// Every `<uuid>.jsonl` under each `projects/*/`, or under the one project
 /// directory when the scope names a working directory. Only roots: a
 /// session's other files are found from its root.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    let projects = projects_dirs(&System, managed_dir().as_deref());
+    let projects = projects_dirs(&homes());
     let project = scope
         .project
         .as_deref()
@@ -628,6 +641,20 @@ mod tests {
     }
 
     #[test]
+    fn zoe_claude_dirs_adds_config_dirs_after_claudes_own() {
+        let tmp = scratch("claude-dirs");
+        let (work, play) = (tmp.join("work"), tmp.join("play"));
+        std::fs::create_dir_all(&work).unwrap();
+        let listed = std::env::join_paths([&work, &play, &tmp.join("work/"), &tmp.join(".claude")]);
+        let env = Fake::home(&tmp).var("ZOE_CLAUDE_DIRS", listed.unwrap());
+        assert_eq!(
+            config_dirs(&env, None),
+            vec![tmp.join(".claude"), work, play]
+        );
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
     fn sessions_are_found_under_the_configured_projects() {
         let tmp = scratch("claude-config");
         let cwd = tmp.join("work");
@@ -644,7 +671,7 @@ mod tests {
             (config(&tmp.join("missing profile")), vec![]),
             (config(&empty), vec![]),
         ] {
-            let projects = projects_dirs(&env, None);
+            let projects = projects_dirs(&config_dirs(&env, None));
             for scope in [Scope::ALL, Scope::project(&cwd)] {
                 let project = scope.project.as_deref().map(sanitize_cwd);
                 assert_eq!(paths_under(&projects, &scope, project.as_deref()), expected);

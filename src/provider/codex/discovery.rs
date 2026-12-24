@@ -14,14 +14,24 @@
 use std::path::{Path, PathBuf};
 
 use super::wire::{Payload, SessionMeta, parse_line};
-use crate::provider::env::{Env, System};
+use crate::provider::env::{Env, System, distinct};
+
+/// The Codex homes to look in: the one Codex would use here, then those
+/// listed in `ZOE_CODEX_HOMES`, for sessions started with another `CODEX_HOME`.
+pub fn homes() -> Vec<PathBuf> {
+    homes_in(&System)
+}
+
+fn homes_in(env: &impl Env) -> Vec<PathBuf> {
+    distinct(
+        home_in(env)
+            .into_iter()
+            .chain(env.folders("ZOE_CODEX_HOMES")),
+    )
+}
 
 /// The Codex home, found the way Codex finds it: a non-empty `CODEX_HOME`,
 /// else `.codex` in the home directory. Not `$HOME`: Windows does not set it.
-pub fn codex_home() -> Option<PathBuf> {
-    home_in(&System)
-}
-
 fn home_in(env: &impl Env) -> Option<PathBuf> {
     env.nonempty("CODEX_HOME")
         .map(PathBuf::from)
@@ -179,15 +189,15 @@ use std::time::SystemTime;
 
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 
-/// Every rollout under the Codex home's `sessions/` and `archived_sessions/`,
+/// Every rollout under each Codex home's `sessions/` and `archived_sessions/`,
 /// root and child alike. A scope with `since` prunes whole day directories
 /// before it; a project scope cannot prune, since the project is inside the
 /// file.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    let Some(home) = codex_home() else {
-        return Vec::new();
-    };
-    paths_under(&home, scope)
+    homes()
+        .iter()
+        .flat_map(|home| paths_under(home, scope))
+        .collect()
 }
 
 fn paths_under(home: &Path, scope: &Scope) -> Vec<PathBuf> {
@@ -381,6 +391,18 @@ mod tests {
             "the archive has no days"
         );
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn zoe_codex_homes_adds_homes_after_codexs_own() {
+        use crate::provider::env::Fake;
+        let listed = std::env::join_paths(["/srv/a", "", "/home/me/.codex", "/srv/b"]);
+        let env = Fake::home("/home/me").var("ZOE_CODEX_HOMES", listed.unwrap());
+        let homes: Vec<PathBuf> = ["/home/me/.codex", "/srv/a", "/srv/b"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(homes_in(&env), homes);
     }
 
     #[test]

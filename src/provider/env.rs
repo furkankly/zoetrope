@@ -17,6 +17,28 @@ pub trait Env {
     fn nonempty(&self, name: &str) -> Option<OsString> {
         self.var(name).filter(|v| !v.is_empty())
     }
+
+    /// The folders a variable lists, separated as `PATH` is on this platform
+    /// (`:`, or `;` on Windows). Empty entries are skipped.
+    fn folders(&self, name: &str) -> Vec<PathBuf> {
+        self.var(name)
+            .map(|v| {
+                std::env::split_paths(&v)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// `folders` without repeats, first occurrence kept: two spellings of one
+/// folder (a symlink, a trailing separator) count once.
+pub fn distinct(folders: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    folders
+        .into_iter()
+        .filter(|f| seen.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())))
+        .collect()
 }
 
 /// The machine zoe runs on.
