@@ -18,6 +18,7 @@ ratatui = "ratatui"
 seeked = "seeked"
 
 [files]
-# Real Codex captures: opaque call, response and thread ids are full of
-# three-letter "words". Nothing in them is prose we wrote.
-extend-exclude = ["assets/codex/**/*.jsonl"]
+# Real captures: opaque call, response and thread ids are full of
+# three-letter "words". Nothing in them is prose we wrote. Claude Code
+# captures are named for their version; the hand-written demo is still checked.
+extend-exclude = ["assets/codex/**/*.jsonl", "assets/claude/[0-9]*/**"]
