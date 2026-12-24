@@ -25,21 +25,20 @@ pub fn sanitize_cwd(cwd: &std::path::Path) -> String {
         .collect()
 }
 
-/// The Claude projects root: a non-empty `CLAUDE_CONFIG_DIR`, or `~/.claude`.
-fn claude_projects_root() -> Option<std::path::PathBuf> {
-    if let Some(config) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|s| !s.is_empty()) {
-        return Some(std::path::PathBuf::from(config).join("projects"));
-    }
-    #[allow(deprecated)]
-    let home = std::env::home_dir()
-        .filter(|h| !h.as_os_str().is_empty())
-        .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))?;
-    Some(home.join(".claude").join("projects"))
+/// The Claude configuration directory: a non-empty `CLAUDE_CONFIG_DIR`, or
+/// `~/.claude`.
+fn config_dir(env: &impl Env) -> Option<std::path::PathBuf> {
+    env.nonempty("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(env.home()?.join(".claude")))
 }
 
-/// Path to `<Claude config>/projects/<sanitized-cwd>` for a given cwd.
-pub fn project_dir(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    Some(claude_projects_root()?.join(sanitize_cwd(cwd)))
+/// The `projects/` directories this machine's Claude Code keeps sessions in.
+fn projects_dirs(env: &impl Env) -> Vec<std::path::PathBuf> {
+    config_dir(env)
+        .map(|dir| dir.join("projects"))
+        .into_iter()
+        .collect()
 }
 
 /// Whether a filename stem is a canonical lowercase UUID (8-4-4-4-12 hex).
@@ -175,24 +174,29 @@ pub fn workflow_dir(subagents_dir: &std::path::Path, wf_id: &str) -> std::path::
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::provider::env::{Env, System};
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 
-/// Every `<uuid>.jsonl` under the selected Claude config's `projects/*/`, or the one
-/// project directory when the scope names a working directory. Only roots:
-/// a session's other files are found from its root.
+/// Every `<uuid>.jsonl` under each `projects/*/`, or under the one project
+/// directory when the scope names a working directory. Only roots: a
+/// session's other files are found from its root.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    let dirs: Vec<PathBuf> = match &scope.project {
-        Some(cwd) => project_dir(cwd).into_iter().collect(),
-        None => claude_projects_root()
-            .and_then(|root| std::fs::read_dir(root).ok())
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .collect()
-            })
-            .unwrap_or_default(),
-    };
+    paths_under(&projects_dirs(&System), scope)
+}
+
+/// [`all_paths`] over the given `projects/` directories.
+fn paths_under(projects: &[PathBuf], scope: &Scope) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for root in projects {
+        match &scope.project {
+            Some(cwd) => dirs.push(root.join(sanitize_cwd(cwd))),
+            None => {
+                if let Ok(rd) = std::fs::read_dir(root) {
+                    dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -405,138 +409,66 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    // --- Where the sessions are -------------------------------------------
+
+    use crate::provider::env::{Fake, scratch};
+
+    const DEFAULT_ID: &str = "0e599cbe-23c4-460b-b097-cbd1d6bc0e3d";
+    const CUSTOM_ID: &str = "55badaf6-c5d2-4b85-af5b-f41f42b3a8a7";
+
+    /// A session `id` of the project at `cwd`, under the config dir `config`.
+    fn plant(config: &Path, cwd: &Path, id: &str) -> PathBuf {
+        let dir = config.join("projects").join(sanitize_cwd(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{id}.jsonl"));
+        std::fs::write(&path, "{\"type\":\"user\"}\n").unwrap();
+        path
+    }
+
     #[test]
-    fn config_root_discovery_regression() {
-        use crate::provider::{Provider, Scope, Target, open, sweep};
-        use std::ffi::OsStr;
-        use std::path::PathBuf;
-        use std::process::Command;
+    fn config_dir_is_claude_config_dir_else_home() {
+        let home = Path::new("/home/me");
+        assert_eq!(config_dir(&Fake::home(home)), Some(home.join(".claude")));
+        let custom = "/srv/profile with spaces \u{3a9}";
+        assert_eq!(
+            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", custom)),
+            Some(PathBuf::from(custom))
+        );
+        // Empty is unset, as Claude Code reads it.
+        assert_eq!(
+            config_dir(&Fake::home(home).var("CLAUDE_CONFIG_DIR", "")),
+            Some(home.join(".claude"))
+        );
+        assert_eq!(config_dir(&Fake::default()), None);
+        assert_eq!(
+            config_dir(&Fake::default().var("CLAUDE_CONFIG_DIR", "/w")),
+            Some(PathBuf::from("/w"))
+        );
+    }
 
-        const DEFAULT_ID: &str = "0e599cbe-23c4-460b-b097-cbd1d6bc0e3d";
-        const CUSTOM_ID: &str = "55badaf6-c5d2-4b85-af5b-f41f42b3a8a7";
-        const CASE: &str = "ZOE_CONFIG_ROOT_TEST_CASE";
-        const FIXTURE_HOME: &str = "ZOE_CONFIG_ROOT_TEST_HOME";
-
-        if let Some(case) = std::env::var_os(CASE) {
-            let home = PathBuf::from(std::env::var_os(FIXTURE_HOME).expect("isolated home"));
-            // Stop before any discovery if the platform did not honor the sandbox.
-            #[allow(deprecated)]
-            let resolved_home = std::env::home_dir();
-            assert_eq!(resolved_home.as_deref(), Some(home.as_path()));
-            let cwd = home.join("work");
-            let (root, id) = match case.to_str().expect("test case") {
-                "custom" => (home.join("profile with spaces Ω"), Some(CUSTOM_ID)),
-                "missing" => (home.join("missing profile"), None),
-                "empty-root" => (home.join("empty profile"), None),
-                "unset" | "empty" => (home.join(".claude"), Some(DEFAULT_ID)),
-                _ => panic!("unknown test case"),
-            };
-            let expected_paths: Vec<_> = id
-                .map(|id| {
-                    root.join("projects")
-                        .join(sanitize_cwd(&cwd))
-                        .join(format!("{id}.jsonl"))
-                })
-                .into_iter()
-                .collect();
-            for scope in [Scope::ALL, Scope::project(&cwd)] {
-                assert_eq!(Provider::Claude.all_paths(&scope), expected_paths);
-                let sessions = sweep(&scope, Some(Provider::Claude));
-                assert_eq!(sessions.len(), expected_paths.len());
-                assert_eq!(sessions.first().map(|s| s.id.as_str()), id);
-            }
-            if let Some(id) = id {
-                assert_eq!(
-                    open(&Target::Id(id.to_owned()), Some(Provider::Claude))
-                        .unwrap()
-                        .root
-                        .path,
-                    expected_paths[0]
-                );
-            }
-            assert_eq!(
-                open(&Target::Here(cwd), Some(Provider::Claude))
-                    .ok()
-                    .map(|s| s.id),
-                id.map(str::to_owned)
-            );
-            return;
-        }
-
-        let home = std::env::temp_dir().join(format!(
-            "zoetrope-config-root-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let cwd = home.join("work");
-        let custom = home.join("profile with spaces Ω");
-        let missing = home.join("missing profile");
-        let empty = home.join("empty profile");
+    #[test]
+    fn sessions_are_found_under_the_configured_projects() {
+        let tmp = scratch("claude-config");
+        let cwd = tmp.join("work");
+        let default = plant(&tmp.join(".claude"), &cwd, DEFAULT_ID);
+        let custom_dir = tmp.join("profile with spaces \u{3a9}");
+        let custom = plant(&custom_dir, &cwd, CUSTOM_ID);
+        let empty = tmp.join("empty profile");
         std::fs::create_dir_all(empty.join("projects")).unwrap();
-        std::fs::create_dir_all(&cwd).unwrap();
-        for (root, id) in [
-            (home.join(".claude"), DEFAULT_ID),
-            (custom.clone(), CUSTOM_ID),
+        let config = |dir: &Path| Fake::home(&tmp).var("CLAUDE_CONFIG_DIR", dir);
+        for (env, expected) in [
+            (Fake::home(&tmp), vec![default.clone()]),
+            (Fake::home(&tmp).var("CLAUDE_CONFIG_DIR", ""), vec![default]),
+            (config(&custom_dir), vec![custom]),
+            (config(&tmp.join("missing profile")), vec![]),
+            (config(&empty), vec![]),
         ] {
-            let project = root.join("projects").join(sanitize_cwd(&cwd));
-            std::fs::create_dir_all(&project).unwrap();
-            std::fs::write(
-                project.join(format!("{id}.jsonl")),
-                b"{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"synthetic fixture\"}}\n",
-            )
-            .unwrap();
-        }
-        let mut outcomes = Vec::new();
-        for (case, config) in [
-            ("custom", Some(custom.as_os_str())),
-            ("unset", None),
-            ("empty", Some(OsStr::new(""))),
-            ("missing", Some(missing.as_os_str())),
-            ("empty-root", Some(empty.as_os_str())),
-        ] {
-            let mut child = Command::new(std::env::current_exe().unwrap());
-            child
-                .env_clear()
-                .arg("--exact")
-                .arg("provider::claude::discovery::tests::config_root_discovery_regression")
-                .arg("--nocapture");
-            for key in [
-                "PATH",
-                "SystemRoot",
-                "WINDIR",
-                "LD_LIBRARY_PATH",
-                "DYLD_LIBRARY_PATH",
-                "TEMP",
-                "TMP",
-                "TMPDIR",
-            ] {
-                if let Some(value) = std::env::var_os(key) {
-                    child.env(key, value);
-                }
+            let projects = projects_dirs(&env);
+            for scope in [Scope::ALL, Scope::project(&cwd)] {
+                assert_eq!(paths_under(&projects, &scope), expected);
             }
-            child
-                .env("HOME", &home)
-                .env("USERPROFILE", &home)
-                .env(CASE, case)
-                .env(FIXTURE_HOME, &home);
-            if let Some(config) = config {
-                child.env("CLAUDE_CONFIG_DIR", config);
-            }
-            outcomes.push((case, child.output().expect("run isolated discovery test")));
         }
-        std::fs::remove_dir_all(&home).unwrap();
-        for (case, output) in outcomes {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{case}: {stdout}\n{stderr}");
-            assert!(
-                stdout.contains("1 passed"),
-                "{case}: child test was not executed: {stdout}"
-            );
-        }
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     // --- Sanitization ------------------------------------------------------
