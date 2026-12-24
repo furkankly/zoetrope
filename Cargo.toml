@@ -61,7 +61,7 @@ ratatui = { version = "0.30", default-features = false }
 # machine in `.cargo/config.toml` instead of editing this line:
 #     [patch.crates-io]
 #     rataflow = { path = "/your/path/to/rataflow" }
-rataflow = { version = "0.1.0", default-features = false, features = [
+rataflow = { version = "0.2.0", default-features = false, features = [
   "sugiyama",
 ] }
 serde = { version = "1", features = ["derive"] }

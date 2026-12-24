@@ -37,7 +37,7 @@ ratzilla = "0.3.1"
 # `Flow::handle_wheel` (normalized wheel-zoom) this frontend drives directly.
 # Resolved from crates.io, for the same reason as in the root manifest.
 # `zoetrope` above is a path dependency because it lives in this repository.
-rataflow = { version = "0.1.0", default-features = false, features = [
+rataflow = { version = "0.2.0", default-features = false, features = [
   "sugiyama",
   "ratzilla",
 ] }
