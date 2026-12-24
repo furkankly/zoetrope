@@ -33,6 +33,32 @@ pub fn sessions_dir(home: &Path) -> PathBuf {
     home.join("sessions")
 }
 
+/// Where Codex moves an archived thread under a Codex home, its spawned
+/// threads with it: one flat directory of rollouts.
+const ARCHIVED: &str = "archived_sessions";
+
+/// Whether a rollout sits in a Codex home's archive.
+fn is_archived(rollout: &Path) -> bool {
+    rollout
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n == ARCHIVED)
+}
+
+/// Every rollout file directly in `dir`, in path order.
+fn rollouts_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_rollout_file(p))
+        .collect();
+    files.sort();
+    files
+}
+
 /// Whether a path is shaped like a rollout file. Shape only; the first line
 /// decides what it is.
 pub fn is_rollout_file(path: &Path) -> bool {
@@ -73,16 +99,7 @@ pub fn all_rollouts(sessions: &Path) -> Vec<PathBuf> {
     walk_days(sessions, 0, &mut days);
     days.sort();
     for day in days {
-        let Ok(entries) = std::fs::read_dir(&day) else {
-            continue;
-        };
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| is_rollout_file(p))
-            .collect();
-        files.sort();
-        out.extend(files);
+        out.extend(rollouts_in(&day));
     }
     out
 }
@@ -162,17 +179,25 @@ use std::time::SystemTime;
 
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 
-/// Every rollout under `~/.codex/sessions`, root and child alike. A scope
-/// with `since` prunes whole day directories before it; a project scope
-/// cannot prune, since the project is inside the file.
+/// Every rollout under the Codex home's `sessions/` and `archived_sessions/`,
+/// root and child alike. A scope with `since` prunes whole day directories
+/// before it; a project scope cannot prune, since the project is inside the
+/// file.
 pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
     let Some(home) = codex_home() else {
         return Vec::new();
     };
-    let mut out = all_rollouts(&sessions_dir(&home));
+    paths_under(&home, scope)
+}
+
+fn paths_under(home: &Path, scope: &Scope) -> Vec<PathBuf> {
+    let mut out = all_rollouts(&sessions_dir(home));
+    out.extend(rollouts_in(&home.join(ARCHIVED)));
     if let Some(since) = scope.since {
         let day_floor = day_dir_floor(since);
-        out.retain(|p| day_of(p).and_then(day_key).is_none_or(|d| d >= day_floor));
+        out.retain(|p| {
+            is_archived(p) || day_of(p).and_then(day_key).is_none_or(|d| d >= day_floor)
+        });
     }
     // A rollout's name ends in its thread id, and a session's id is its
     // root's thread id: the root can be found by name without reading. The
@@ -253,9 +278,11 @@ fn from_meta(path: &Path, meta: &SessionMeta, modified: SystemTime) -> Option<Se
 /// Where the rest of a file's session is. From a root: rollouts between its
 /// day and the day of its last write, since a child is spawned while the
 /// root runs and the root writes after every spawn. From a child: every
-/// rollout in the tree, since the root may be in an earlier day.
+/// rollout in the tree, since the root may be in an earlier day. From an
+/// archived rollout: the rest of the archive, where its session was moved.
 pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
     let paths = match file.role {
+        _ if is_archived(&file.path) => file.path.parent().map(rollouts_in).unwrap_or_default(),
         FileRole::Root => {
             let last = day_dir_floor(file.modified);
             rollouts_from(&file.path)
@@ -323,6 +350,37 @@ mod tests {
             home_in(&Fake::home(home).var("CODEX_HOME", "")),
             Some(home.join(".codex"))
         );
+    }
+
+    /// Archiving moves a session's rollouts, root and children, into one flat
+    /// directory: they are found there, and found from each other.
+    #[test]
+    fn archived_sessions_are_found_and_hold_together() {
+        let Some(dir) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let day = dir.join("desktop-0.150.0/2026/08/26");
+        let home = crate::provider::env::scratch("codex-archive");
+        std::fs::create_dir_all(home.join(ARCHIVED)).unwrap();
+        for rollout in rollouts_in(&day) {
+            let to = home.join(ARCHIVED).join(rollout.file_name().unwrap());
+            std::fs::copy(&rollout, to).unwrap();
+        }
+        let found = paths_under(&home, &Scope::ALL);
+        assert_eq!(found.len(), 7);
+        let root = found
+            .iter()
+            .filter_map(|p| session_file(p))
+            .find(|f| f.role == FileRole::Root)
+            .unwrap();
+        assert_eq!(related_paths(&root).len(), 6);
+        let since = Scope::ALL.since(std::time::SystemTime::now());
+        assert_eq!(
+            paths_under(&home, &since).len(),
+            7,
+            "the archive has no days"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
