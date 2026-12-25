@@ -10,9 +10,11 @@
 #
 # Herdr's Claude Code and Codex integrations report the native session id from
 # a SessionStart hook (`pane.report_agent_session`), so `pane.get` carries
-# `agent_session: {source, agent, kind: "id", value}` for both. That pair is
-# all zoe needs. Nothing is guessed from the working directory; when Herdr has
-# no id, the caller says so.
+# `agent_session: {source, agent, kind: "id", value}` for both. Its pi and omp
+# integrations, extensions inside the agent, report the session's file instead
+# (`kind: "path"`), or its id when the session has no file yet. Agent and id
+# or path are all zoe needs. Nothing is guessed from the working directory;
+# when Herdr has neither, the caller says so.
 set -euo pipefail
 
 herdr="${HERDR_BIN_PATH:-herdr}"
@@ -38,25 +40,25 @@ kind=$(printf  '%s' "$pane" | jq -r '.agent_session.kind  // empty')
 value=$(printf '%s' "$pane" | jq -r '.agent_session.value // empty')
 
 case "$agent" in
-  claude | codex) ;;
-  "") echo "pane $pane_id has no agent: focus a Claude Code or Codex pane" >&2; exit 1 ;;
-  *)  echo "agent '$agent' in pane $pane_id is not one zoe reads (Claude Code and Codex)" >&2; exit 1 ;;
+  claude | codex | pi | omp) ;;
+  "") echo "pane $pane_id has no agent: focus a Claude Code, Codex, pi or omp pane" >&2; exit 1 ;;
+  *)  echo "agent '$agent' in pane $pane_id is not one zoe reads (Claude Code, Codex, pi and omp)" >&2; exit 1 ;;
 esac
 
 case "$kind" in
-  id) ;;
+  id | path) ;;
   "") cat >&2 <<MSG
-Herdr has no session id for this $agent pane.
+Herdr has no session for this $agent pane.
 
-  The id comes from the agent's SessionStart hook, which fires only when a
-  session begins. So: install the integration if it is missing, then start the
-  agent in that pane again. A session that was already running when the
-  integration was installed never reports one.
+  The integration reports it when a session begins. So: install the
+  integration if it is missing, then start the agent in that pane again. A
+  session that was already running when the integration was installed never
+  reports one.
 
     herdr integration install $agent    (herdr integration status lists them)
 MSG
      exit 1 ;;
-  *)  echo "Herdr reports a $kind for this $agent pane, and the plugin expects an id" >&2; exit 1 ;;
+  *)  echo "Herdr reports a $kind for this $agent pane, and the plugin expects an id or a path" >&2; exit 1 ;;
 esac
 
 printf '%s %s\n' "$agent" "$value"
