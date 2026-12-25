@@ -62,6 +62,7 @@ export const en = {
   files: { one: '{n} file', other: '{n} files' },
   mainOnlyClaude: 'replaying {label} · main agent only. Drop its <uuid>/ folder too to see the agents it spawned',
   mainOnlyCodex: 'replaying {label} · main agent only. Drop its subagents’ rollout files too to see the agents it spawned',
+  mainOnlyPi: 'replaying {label} · main agent only. Drop the folder named after it too to see the agents it spawned',
   codexCount: { one: '{n} session', other: '{n} sessions' },
   noLive:
     'This browser can replay a session but not follow one live — it hands over a snapshot of the files, so later writes never arrive. Live-follow needs Chrome or Edge.',
@@ -132,6 +133,7 @@ export const zh: Copy<typeof en> = {
   files: { other: '{n} 个文件' },
   mainOnlyClaude: '正在回放 {label} · 只有主 agent。把它的 <uuid>/ 文件夹也拖进来，才能看到它启动的 agent',
   mainOnlyCodex: '正在回放 {label} · 只有主 agent。把它的子 agent 的 rollout 文件也拖进来，才能看到它启动的 agent',
+  mainOnlyPi: '正在回放 {label} · 只有主 agent。把以它命名的文件夹也拖进来，才能看到它启动的 agent',
   codexCount: { other: '{n} 个会话' },
   noLive: '这个浏览器可以回放会话，但无法实时跟随：它交出的是文件快照，之后的写入不会到达。实时跟随需要 Chrome 或 Edge。',
 

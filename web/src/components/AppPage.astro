@@ -727,10 +727,16 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         }
       }
 
-      // Spawn tool calls in a Claude main transcript (`Task` is the legacy name
-      // for `Agent`), or a Codex spawn. Only used to decide whether to hint
-      // about sidecar files left behind.
-      const SPAWNS_RE = /"name":"(?:Agent|Task|Workflow|spawn_agent)"/;
+      // What says a root spawned agents, per provider: a Claude spawn call
+      // (`Task` is the legacy name for `Agent`), a Codex spawn, or a pi
+      // extension's record of an agent it ran. Only used to decide whether
+      // to hint about the agents' files left behind.
+      const SPAWNS_RE = {
+        claude: /"name":"(?:Agent|Task|Workflow)"/,
+        codex: /"name":"spawn_agent"/,
+        pi: /"sessionFile":"|"customType":"(?:subagents:record|subagent-notify)"/,
+      };
+      const MAIN_ONLY = { claude: 'mainOnlyClaude', codex: 'mainOnlyCodex', pi: 'mainOnlyPi' };
 
       async function loadFiles(fileList) {
         if (!ready) return;
@@ -761,8 +767,9 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         // with nothing else alongside it, means the rest was left behind, an
         // easy mistake that otherwise renders as a lone main agent with nothing
         // to say it is incomplete.
-        if (summary.files === 1 && entries.some((e) => SPAWNS_RE.test(e.text))) {
-          say(summary.provider === 'codex' ? 'mainOnlyCodex' : 'mainOnlyClaude', { label });
+        const spawns = SPAWNS_RE[summary.provider];
+        if (summary.files === 1 && spawns && entries.some((e) => spawns.test(e.text))) {
+          say(MAIN_ONLY[summary.provider], { label });
         } else {
           sayDescribed('replaying', summary, label);
         }
