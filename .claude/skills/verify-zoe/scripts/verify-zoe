@@ -180,8 +180,10 @@ def run_agent(sc, workdir, out_dir, env):
     with open(os.path.join(out_dir, "command.json"), "w") as f:
         json.dump({"argv": cmd, "cwd": workdir}, f, indent=1)
     try:
+        # stdin closed: `codex exec` waits for more prompt on an open stdin
+        # ("Reading additional input from stdin") and would sit until the timeout.
         proc = subprocess.run(cmd, cwd=workdir, env=env, capture_output=True, text=True,
-                              timeout=sc.get("timeout_s", 900))
+                              stdin=subprocess.DEVNULL, timeout=sc.get("timeout_s", 900))
     except subprocess.TimeoutExpired as e:
         text = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else (b or "")  # noqa: E731
         proc = subprocess.CompletedProcess(cmd, "timeout", text(e.stdout), text(e.stderr))
