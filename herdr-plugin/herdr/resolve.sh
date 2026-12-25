@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Print "<agent> <session-id>" for the pane the plugin was invoked from, or
-# exit non-zero with the reason on stderr.
+# Print "<agent> <session>" for the pane the plugin was invoked from, the
+# session as an id or a path to its file, or exit non-zero with the reason on
+# stderr.
 #
 # The pane id comes from `focused_pane_id` in HERDR_PLUGIN_CONTEXT_JSON, never
 # from HERDR_PANE_ID: in a pane command HERDR_PANE_ID is the plugin's own new

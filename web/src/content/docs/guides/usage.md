@@ -30,8 +30,8 @@ The [browser app](/app/) boots into a bundled demo. To watch your own session:
 
 - **Sessions** (Chromium browsers): click **Sessions**, point it at
   `~/.claude/projects` (Claude Code), `~/.codex/sessions` (Codex),
-  `~/.pi/agent/sessions` (pi) or `~/.omp/agent/sessions` (omp), or at your home
-  folder to choose among them, pick a session, and follow it live. zoetrope reads every file of the session, then
+  `~/.pi/agent/sessions` (pi) or `~/.omp/agent/sessions` (omp), pick a session,
+  and follow it live. zoetrope reads every file of the session, then
   tails the folder for new activity, including agents spawned after you picked.
   This is the same "follow a running session" flow as the native app, built on
   the File System Access API. Nothing is uploaded.

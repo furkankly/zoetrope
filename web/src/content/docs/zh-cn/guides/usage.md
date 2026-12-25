@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code 或 Codex 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:8cfc9b635150 -->
+<!-- translated from guides/usage.md sha256:d82dadbc8a12 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -30,7 +30,7 @@ zoe inspect <file|id>        print the session tree and exit (no TUI)
 
 - **会话**（Chromium 内核浏览器）：点击**会话**，指向 `~/.claude/projects`（Claude Code）、
   `~/.codex/sessions`（Codex）、`~/.pi/agent/sessions`（pi）或 `~/.omp/agent/sessions`（omp），
-  或者指向你的主文件夹再从中选择，选一个会话，然后实时跟随。zoetrope 会读取这个会话的每个文件，
+  选一个会话，然后实时跟随。zoetrope 会读取这个会话的每个文件，
   再持续监视文件夹中的新动静，包括你选择之后才启动的 agent。
   这和原生应用的“跟随运行中的会话”是同一个流程，基于 File System Access API 实现。不会上传任何东西。
 - **会话**（其他浏览器）：同一个按钮会退回到文件夹选择器，所以浏览和回放在任何浏览器中都能用。

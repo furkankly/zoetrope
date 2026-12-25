@@ -140,7 +140,8 @@ zoe looks where the agents write. For Claude Code that is `~/.claude`, or the
 `CLAUDE_CONFIG_DIR` it starts with, set in your shell, in `~/.claude/settings.json`
 or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. For pi it is
 `~/.pi/agent`, or `PI_CODING_AGENT_DIR`, or `PI_CODING_AGENT_SESSION_DIR`. For omp it
-is `~/.omp/agent` and its profiles, or the same two variables. Run zoe in the same
+is `~/.omp/agent` and its profiles, or the same two variables, or where `PI_CONFIG_DIR`
+or `XDG_DATA_HOME` moved it. Run zoe in the same
 environment as the agent and it finds the session.
 
 If your sessions live in more than one place, say a work account and a personal

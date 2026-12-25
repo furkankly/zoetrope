@@ -3,7 +3,7 @@ title: 设计与架构
 description: "zoetrope 如何保持正确：事件溯源的投影、两个时钟，以及实时和回放共用一条时间线的时间回溯。"
 ---
 
-<!-- translated from guides/design.md sha256:3b0b5833ef88 -->
+<!-- translated from guides/design.md sha256:b62f62554088 -->
 
 zoetrope 只有一项难做的工作，它的大部分设计都由此而来：
 
@@ -66,7 +66,7 @@ zoetrope 从不原地修改会话模型。它把事件日志**折叠**（归约�
 
 ## 每种格式一个边界
 
-每种会话记录格式都通过一个 **provider** 进入，Claude Code 一个，Codex 一个。
+每种会话记录格式都通过一个 **provider** 进入：Claude Code 的、Codex 的，以及 omp 也在写的 pi 的格式。
 provider 把它自己的记录转换成**事实**，也就是一套小而共享的词汇（某个 agent 存在、某次工具调用开始了、
 某次工具调用以某个结果结束了、观察到某个 agent 结束了），核心折叠这些事实，而不知道它们来自哪种格式。
 决定什么属于哪一边的规则是：

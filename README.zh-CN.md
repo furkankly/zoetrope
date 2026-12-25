@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:e5ec95fb7b67 -->
+<!-- translated from README.md sha256:2ee6baabdd9d -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -136,7 +136,7 @@ zoe 会到 agent 写入的地方去找。对 Claude Code 来说是 `~/.claude`�
 `CLAUDE_CONFIG_DIR`，可以在 shell、`~/.claude/settings.json`
 或托管设置中设置。对 Codex 来说是 `~/.codex`，或者 `CODEX_HOME`。对 pi 来说是
 `~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`。对 omp 来说是
-`~/.omp/agent` 及其 profile，或者同样这两个变量。在与 agent
+`~/.omp/agent` 及其 profile，或者同样这两个变量，或者 `PI_CONFIG_DIR`、`XDG_DATA_HOME` 把它移到的地方。在与 agent
 相同的环境中运行 zoe，它就能找到会话。
 
 如果你的会话分布在多个地方，比如一个工作账号和一个个人账号，

@@ -81,8 +81,8 @@ Anything that overrides a fact already in the model is a bug.
 
 ## One boundary per format
 
-Every transcript format enters through a **provider**, one for Claude Code and
-one for Codex. A provider turns its own records into **facts**, a small shared
+Every transcript format enters through a **provider**: Claude Code's, Codex's,
+and pi's, which omp writes too. A provider turns its own records into **facts**, a small shared
 vocabulary (an agent exists, a tool call started, a tool call ended with this
 outcome, an agent's end was observed), and the core folds facts without knowing
 which format stated them. The rule that decides what belongs on which side:

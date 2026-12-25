@@ -30,7 +30,7 @@ The browser build has no filesystem and uses neither. It receives every file of 
 ```rust
 // src/provider/mod.rs
 
-pub enum Provider { Claude, Codex, Pi }
+pub enum Provider { Claude, Codex, Pi, Omp }
 
 /// What a provider states about one path. The input-side analogue of `Fact`.
 pub struct SessionFile {
@@ -89,7 +89,7 @@ Each provider implements these in `src/provider/<name>/discovery.rs`, about its 
 | `project_key(cwd) -> String` | How does this provider name a project? | the directory name under `projects/`: `sanitize_cwd(cwd)`, or `CLAUDE_CODE_PROJECT_DIR_NAME` where Claude Code uses it; its first 200 characters, the part a longer name keeps | the path itself, as `session_meta.cwd` records it | the path itself, as the header's `cwd` records it |
 | `stream_for(file) -> Stream` | A parser for a tailed file, with whatever cross-line state the format needs | `claude::Stream` over `Source::Main`, `Sub(agent)`, or `Ledger(wf)`, derived from the path; state: the inherited timestamp, and whether the root has been stated | `codex::Stream`; state: the thread id, the root id, the ordinal below which the file is replayed parent history | `pi::Stream`, for the root as the main agent, for another file as the agent its path inside the session's folder names; state: the working directory, a forked agent's header time (entries before it were copied in), and the agents its spawner's records named by an extension's own id, to join a run record to its call. omp's task records name an agent by its id, the stem of its file in the folder named after the spawner's |
 | `sidecar(file, text) -> Option<Statement>` | What does a whole-read sidecar state, once its text parses? | `agent-<id>.meta.json`: the agent's birth, `Stream::meta` | none | none |
-| `session_file_from(path, head) -> Option<SessionFile>` | `session_file` without a filesystem: the path a file came with and its first bytes | by path, as `session_file` | by the first line (the first two after omp's title line), as `session_file` | by the first line, as `session_file` |
+| `session_file_from(path, head) -> Option<SessionFile>` | `session_file` without a filesystem: the path a file came with and its first bytes | by path, as `session_file` | by the first line, as `session_file` | by the first line (the first two after omp's title line), as `session_file` |
 
 Three things these answers show:
 
@@ -157,7 +157,7 @@ What used to be five feeder sites naming `claude::` are these calls. The live ta
 - **Every feeder reads through `provider::text`**, which decodes a file whose first bytes are zstd's (Codex) or gzip's (an omp archive) and passes any other through, so a provider only ever sees text. Compression is how bytes are stored, not a format: it is told by content, beneath the providers, like the provider itself.
 - **Replay and follow** (`tailer/replay.rs`, `tailer/live.rs`): `open`, then one `Stream` per tailed file and one `sidecar` statement per whole-read file. Every tick: read appended bytes through each stream, `rescan` for files that appeared, state sidecars that now parse. `Flow::Switch { target, follow }` carries the working directory being followed, so a re-attach after truncation keeps following and a named file or id stays pinned. A compressed file is finished (Codex makes it plain again before appending): it is read whole once, its offset in decoded bytes, and never again. Its plain form appearing beside it is a reset, and the re-attach opens the plain file.
 - **`inspect`** (`main.rs`): `open`, read every file, fold. Session-level facts go to the info header whichever record carried them (a Codex root names itself and its app on one line; `Statement::take_session_meta` splits it).
-- **The browser** (`web/wasm`): no filesystem. The page reads files (a drop, an upload, or a directory it may keep re-reading) and passes `[{path, text}]` to `zoetrope_load`; `tailer::Bundle` does the rest through `session_file_from`, `stream_for` and `sidecar`, and `zoetrope_append` continues the same streams. The page's own job is finding files: Claude by the `<uuid>.jsonl` and `<uuid>/subagents/` layout, Codex by reading each rollout's first line, which is `session_file`'s logic written a second time in JavaScript because the page cannot call it before the files are read. A file whose first bytes are zstd's goes through `zoetrope_inflate`, the native decoder compiled to wasm, before anything reads it.
+- **The browser** (`web/wasm`): no filesystem. The page reads files (a drop, an upload, or a directory it may keep re-reading) and passes `[{path, text}]` to `zoetrope_load`; `tailer::Bundle` does the rest through `session_file_from`, `stream_for` and `sidecar`, and `zoetrope_append` continues the same streams. The page's own job is finding files: Claude by the `<uuid>.jsonl` and `<uuid>/subagents/` layout, Codex by reading each rollout's first line, which is `session_file`'s logic written a second time in JavaScript because the page cannot call it before the files are read, and pi and omp by their `<time>_<id>.jsonl` roots under a sessions folder (an omp archive's `.jsonl.gz` too), each read through `zoetrope_session_file` to tell the two apart. A file whose first bytes are zstd's or gzip's goes through `zoetrope_inflate`, the native decoder compiled to wasm, before anything reads it.
 - **The herdr plugin** (`herdr-plugin/`): asks Herdr which session the focused
   pane is running, hands `zoe` that id, and `open` does the rest. It is the
   case `Target::Id` was written for: the id is known, the file is not. See
@@ -186,7 +186,7 @@ Later, with the rail: `zoe sessions` as `sweep` rendered as a table.
 
 The agents whose storage we know fall into three classes:
 
-1. **Append-only JSONL per session.** Claude Code, Codex, Copilot CLI, older Goose. This document covers them fully.
+1. **Append-only JSONL per session.** Claude Code, Codex, pi and omp, Copilot CLI, older Goose. This document covers them fully.
 2. **One JSON document rewritten per turn.** Gemini CLI, Cline and its forks, Amp. Discovery covers them (`related_paths` is empty or a sibling document, `Sidecar` read `Whole` holds the second document where there is one); reading does not, since there is no line to push. Support would add `Stream::push_document`, diffing against the last document, beside `push`. An addition, not a change.
 3. **A database.** OpenCode, Cursor, current Goose. No file per session, nothing to tail. Out of scope. That is a different kind of feeder reading rows, not a wider `SessionFile`.
 
