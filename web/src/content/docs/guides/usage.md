@@ -26,7 +26,7 @@ where the playhead starts (the live edge instead of the beginning).
 
 ## Launching (browser)
 
-The [browser app](/app) boots into a bundled demo. To watch your own session:
+The [browser app](/app/) boots into a bundled demo. To watch your own session:
 
 - **Sessions** (Chromium browsers): click **Sessions**, point it at
   `~/.claude/projects` (Claude Code) or `~/.codex/sessions` (Codex), pick a
@@ -94,7 +94,7 @@ pan the graph otherwise.
 The interface speaks English and Simplified Chinese. The native app starts in your
 system's language, the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set;
 `ZOE_LANG=zh` (or `en`) picks one for zoe alone. The browser app has a page per
-language, like the rest of this site: [`/app`](/app) in English and
+language, like the rest of this site: [`/app`](/app/) in English and
 [`/zh-cn/app`](/zh-cn/app/) in Chinese. In either app, <kbd>L</kbd> switches while
 it runs; in the browser the page around the graph follows, and the address moves to
 that language's page. The commands and `zoe inspect` stay in English.

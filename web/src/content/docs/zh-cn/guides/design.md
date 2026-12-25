@@ -3,7 +3,7 @@ title: 设计与架构
 description: "zoetrope 如何保持正确：事件溯源的投影、两个时钟，以及实时和回放共用一条时间线的时间回溯。"
 ---
 
-<!-- translated from guides/design.md sha256:a7ffcfc29cd0 -->
+<!-- translated from guides/design.md sha256:3b0b5833ef88 -->
 
 zoetrope 只有一项难做的工作，它的大部分设计都由此而来：
 
