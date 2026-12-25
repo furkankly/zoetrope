@@ -38,6 +38,10 @@ CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(HOME, ".claude"))
 CODEX_HOME = os.environ.get("CODEX_HOME", os.path.join(HOME, ".codex"))
 CLAUDE_PROJECTS = os.path.join(CLAUDE_HOME, "projects")
 CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
+PI_AGENT = os.path.expanduser(os.environ.get("PI_CODING_AGENT_DIR") or os.path.join(HOME, ".pi", "agent"))
+PI_SESSIONS = os.path.expanduser(os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+                                 or os.path.join(PI_AGENT, "sessions"))
+STORES = {"claude": CLAUDE_PROJECTS, "codex": CODEX_SESSIONS, "pi": PI_SESSIONS}
 SCRATCH_MARK = "zoe-verify-"
 # Run ids and scenario names become path components and tmux socket names.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -140,11 +144,11 @@ def cmd_doctor(_args):
     else:
         line(False, "zoe binary", "missing: run `cargo build`")
     for name, cmd in (("claude", ["claude", "--version"]), ("codex", ["codex", "--version"]),
-                      ("tmux", ["tmux", "-V"])):
+                      ("pi", ["pi", "--version"]), ("tmux", ["tmux", "-V"])):
         v = version(cmd)
         line(v is not None, name, v or "not on PATH")
-    for label, path in (("claude store", CLAUDE_PROJECTS), ("codex store", CODEX_SESSIONS)):
-        line(os.path.isdir(path), label, path)
+    for agent, path in STORES.items():
+        line(os.path.isdir(path), f"{agent} store", path)
     stripped = sorted(k for k in os.environ if k.startswith(("CLAUDE", "REX_"))
                       and k != "CLAUDE_CONFIG_DIR")
     line(True, "agent env", f"captures strip {len(stripped)} inherited CLAUDE*/REX_* variables")
@@ -174,6 +178,9 @@ def run_agent(sc, workdir, out_dir, env):
     if sc["agent"] == "claude":
         cmd = ["claude", "-p", sc["prompt"], "--output-format", "json",
                "--allowedTools", sc.get("allowed_tools", "Bash Read")]
+    elif sc["agent"] == "pi":
+        # `--mode json` prints the session header first: the session id.
+        cmd = ["pi", "-p", "--mode", "json", *sc.get("pi_args", []), sc["prompt"]]
     else:
         cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "read-only"]
         for arg in sc.get("codex_config", []):
@@ -307,6 +314,8 @@ def session_id_of(sc, stdout):
             ev = json.loads(line)
         except ValueError:
             continue
+        if sc["agent"] == "pi" and ev.get("type") == "session":
+            return ev.get("id")
         if ev.get("type") == "thread.started":
             return ev.get("thread_id")
     return None
@@ -335,10 +344,39 @@ def first_meta(path):
         return {}
 
 
+def pi_header(path):
+    """A pi session file's header, its first line, or {}."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            h = json.loads(f.readline())
+        return h if isinstance(h, dict) and h.get("type") == "session" else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pi_dashed(path):
+    """A path as pi names its folder for that working directory."""
+    return "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", path)) + "--"
+
+
 def locate(sc, sid, since):
     """The files this capture wrote in the agent's own store."""
     if sc["agent"] == "claude":
         roots = glob.glob(os.path.join(CLAUDE_PROJECTS, "*", sid + ".jsonl"))
+        if len(roots) != 1:
+            return None
+        root = roots[0]
+        files = [root]
+        side = os.path.splitext(root)[0]
+        if os.path.isdir(side):
+            files.append(side)
+        return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
+    if sc["agent"] == "pi":
+        # The root sits in pi's folder for the working directory (or straight
+        # in a --session-dir); whatever the session's agents wrote is in the
+        # folder named after it.
+        roots = [p for p in glob.glob(os.path.join(PI_SESSIONS, "**", f"*_{sid}.jsonl"),
+                                      recursive=True) if pi_header(p).get("id") == sid]
         if len(roots) != 1:
             return None
         root = roots[0]
@@ -410,8 +448,8 @@ def cmd_capture(args):
     save()
     sock = None
     if args.follow:
-        if sc["agent"] != "claude":
-            sys.exit("verify-zoe: --follow is for Claude Code scenarios (zoe <dir> follows a Claude project)")
+        if sc["agent"] == "codex":
+            sys.exit("verify-zoe: --follow is for Claude Code and pi scenarios (zoe <dir> follows their project)")
         sock = start_follow(run_id, workdir, out_dir)
         manifest["tmux_socket"] = sock
         save()
@@ -447,7 +485,7 @@ def cmd_capture(args):
         sys.exit(f"verify-zoe: the agent exited {proc.returncode} and no session was found "
                  f"(session id {sid!r}); see {out_dir}/agent.stderr")
     manifest.update(found)
-    base = CLAUDE_PROJECTS if sc["agent"] == "claude" else CODEX_SESSIONS
+    base = STORES[sc["agent"]]
     copy_into(found["files"], base, os.path.join(out_dir, "transcript"))
     save()
     print(f"session {sid}: {len(found['files'])} file(s), agent exit {proc.returncode}, {round(took)}s")
@@ -521,7 +559,7 @@ def manifest_of(run_dir, scenario):
 
 def session_copy(run_dir, scenario, m):
     """The capture's main session file in the evidence copy, which outlives cleanup."""
-    base = CLAUDE_PROJECTS if m.get("agent") == "claude" else CODEX_SESSIONS
+    base = STORES[m.get("agent", "codex")]
     if not m.get("root"):
         sys.exit(f"verify-zoe: the {scenario} capture found no session; nothing to check")
     path = os.path.join(run_dir, scenario, "transcript", os.path.relpath(m["root"], base))
@@ -593,7 +631,8 @@ def git_config(key):
 def instruction_files():
     """The user's own instruction files, which the agents put into a session."""
     paths = [os.path.join(CLAUDE_HOME, "CLAUDE.md"), os.path.join(CODEX_HOME, "AGENTS.md"),
-             os.path.join(CODEX_HOME, "AGENTS.override.md")]
+             os.path.join(CODEX_HOME, "AGENTS.override.md"), os.path.join(PI_AGENT, "AGENTS.md"),
+             os.path.join(PI_AGENT, "SYSTEM.md"), os.path.join(PI_AGENT, "APPEND_SYSTEM.md")]
     paths += glob.glob(os.path.join(CLAUDE_HOME, "rules", "**", "*.md"), recursive=True)
     return [open(p, encoding="utf-8").read() for p in paths if os.path.isfile(p)]
 
@@ -602,7 +641,7 @@ def setup_names():
     """How the machine's own skills and MCP servers show up in a session."""
     names = []
     for d in (os.path.join(CODEX_HOME, "skills"), os.path.join(HOME, ".agents", "skills"),
-              os.path.join(CLAUDE_HOME, "skills")):
+              os.path.join(CLAUDE_HOME, "skills"), os.path.join(PI_AGENT, "skills")):
         if os.path.isdir(d):
             names += [f"skills/{n}/" for n in os.listdir(d) if not n.startswith(".")]
     for path in (os.path.join(CODEX_HOME, "config.toml"),):
@@ -619,12 +658,12 @@ def local_timezone():
 
 
 def fixture_name(m, scenario):
-    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex."""
+    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex, `1.11.0-tools` for pi."""
     ver = re.search(r"\d+\.\d+\.\d+", m.get("agent_version") or "")
     if not ver:
         sys.exit(f"verify-zoe: no version in {m.get('agent_version')!r}; pass --name")
     rest = scenario.split("-", 1)[1] if "-" in scenario else scenario
-    return (ver.group(0) if m["agent"] == "claude" else f"cli-{ver.group(0)}") + "-" + rest
+    return (f"cli-{ver.group(0)}" if m["agent"] == "codex" else ver.group(0)) + "-" + rest
 
 
 def fixture_files(m, transcript):
@@ -637,6 +676,12 @@ def fixture_files(m, transcript):
             if m["agent"] == "codex":
                 if f.startswith("rollout-") and f.endswith(".jsonl"):
                     out.append((src, rel))
+                continue
+            if m["agent"] == "pi":
+                # Kept as a --session-dir holds it: the root, and the folder
+                # named after it, without the folder for the scratch path.
+                if f.endswith(".jsonl") and pi_header(src):
+                    out.append((src, os.path.join(*rel.split(os.sep)[1:])))
                 continue
             parts = rel.split(os.sep)[1:]  # drop the project folder
             sid = m["session_id"]
@@ -816,10 +861,24 @@ def cut_codex(r):
     return changed
 
 
+def cut_pi(r):
+    # The system prompt pi sends: the machine's context files, skills and
+    # tools. zoe reads nothing in it.
+    msg = r.get("message")
+    if r.get("type") == "message" and isinstance(msg, dict) and msg.get("role") == "system":
+        msg["content"] = "(the system prompt, removed)"
+        for k in ("sections", "toolsAdded", "toolsRemoved"):
+            msg.pop(k, None)
+        return True
+    return False
+
+
 def trim(text, provider):
     if provider == "claude":
         text = "".join(l for l in text.splitlines(keepends=True) if record_kind(l) not in TRIM)
         return edit_records(text, cut_claude)
+    if provider == "pi":
+        return edit_records(text, cut_pi)
     return edit_records(text, cut_codex)
 
 
@@ -870,7 +929,8 @@ def cmd_promote(args):
         sys.exit("verify-zoe: refusing to promote; teach anonymizer() the value above")
     root_rel = next(rel for _src, rel in files
                     if rel == f"{m['session_id']}.jsonl" or
-                    (provider == "codex" and m["session_id"] in os.path.basename(rel)))
+                    (provider == "codex" and m["session_id"] in os.path.basename(rel)) or
+                    (provider == "pi" and rel == os.path.basename(m["root"])))
     write_tree(dest, texts)
     if texts != full:
         with tempfile.TemporaryDirectory() as untrimmed:
@@ -1012,6 +1072,22 @@ def cmd_cleanup(args):
         elif m.get("agent") == "codex":
             for p in rollouts:
                 if first_meta(p).get("cwd") in forms:
+                    os.remove(p)
+                    removed.append(p)
+        elif m.get("agent") == "pi":
+            # pi's folder for the scratch path, and in a --session-dir, the
+            # sessions whose header names it, with the folders named after them.
+            for form in forms:
+                d = os.path.join(PI_SESSIONS, pi_dashed(form))
+                if os.path.isdir(d):
+                    shutil.rmtree(d)
+                    removed.append(d)
+            for p in glob.glob(os.path.join(PI_SESSIONS, "*.jsonl")):
+                if pi_header(p).get("cwd") in forms:
+                    side = os.path.splitext(p)[0]
+                    if os.path.isdir(side):
+                        shutil.rmtree(side)
+                        removed.append(side)
                     os.remove(p)
                     removed.append(p)
         if os.path.isdir(workdir):

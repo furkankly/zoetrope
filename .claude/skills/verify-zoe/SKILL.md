@@ -1,11 +1,11 @@
 ---
 name: verify-zoe
-description: "Verify zoetrope (`zoe`) against real Claude Code and Codex sessions: record fresh sessions from fixed scenarios, prove zoe reads them right through `zoe inspect` and the TUI, and promote a capture to an anonymized fixture with golden files. Use after upgrading Claude Code or Codex, after changing anything in src/provider/, before a release, whenever zoe shows an agent running, a missing tool call or a wrong status and you need to know whether the format moved, or to add a fixture to assets/."
+description: "Verify zoetrope (`zoe`) against real Claude Code, Codex and pi sessions: record fresh sessions from fixed scenarios, prove zoe reads them right through `zoe inspect` and the TUI, and promote a capture to an anonymized fixture with golden files. Use after upgrading Claude Code, Codex or pi, after changing anything in src/provider/, before a release, whenever zoe shows an agent running, a missing tool call or a wrong status and you need to know whether the format moved, or to add a fixture to assets/."
 ---
 
 # Verify zoe against real agent sessions
 
-zoe reads transcript formats that Claude Code and Codex never document and change every week. This skill is the one pipeline for them:
+zoe reads transcript formats that Claude Code, Codex and pi never document and change every week. This skill is the one pipeline for them:
 
 ```
 scenario (intent)    ──capture──▶  evidence (scratch)      ──promote──▶  fixture + goldens (frozen)
@@ -43,7 +43,7 @@ Ready means `$V doctor` prints `ready`. Teardown is `$V cleanup <run-dir>` (see 
 $V doctor
 ```
 
-Read-only. Checks the checkout and its revision, that `target/debug/zoe` exists and is not older than `src/` (else `cargo build`), that `claude`, `codex` and `tmux` are on `PATH` and their versions, that both session stores exist, and how many inherited `CLAUDE*`/`REX_*` variables captures will strip. Run it first, and again whenever a step behaves oddly. A `BAD` line is a stop: fix it before capturing.
+Read-only. Checks the checkout and its revision, that `target/debug/zoe` exists and is not older than `src/` (else `cargo build`), that `claude`, `codex`, `pi` and `tmux` are on `PATH` and their versions, that the three session stores exist, and how many inherited `CLAUDE*`/`REX_*` variables captures will strip. Run it first, and again whenever a step behaves oddly. A `BAD` line is a stop: fix it before capturing.
 
 Why the stripping matters: when this skill runs inside Claude Code, the shell carries `CLAUDE_CODE_CHILD_SESSION`, and a `claude` launched with it **saves no transcript**. Inside a Rex terminal, `REX_*` makes agents spend tool calls renaming Rex sessions, which pollutes the capture. `verify-zoe` strips both for every agent it launches; never launch a capture agent by hand from this shell.
 
@@ -58,7 +58,7 @@ $V tui target/verify-zoe/R1 codex-mcp        # replays in the TUI, checks what's
 $V cleanup target/verify-zoe/R1              # removes what the run created, keeps evidence
 ```
 
-- `capture <scenario>` makes a scratch project under `$TMPDIR/zoe-verify-<run>/<scenario>/` from the scenario's `seed`, runs the agent there with the stripped environment (`claude -p … --output-format json`, or `codex exec --json …`), finds the session by the id the agent printed, and copies every file of it into the evidence directory, then **checks it at once** and exits 0 only if every expectation holds. The at-capture check is the one that counts: once a session has been quiet for about two minutes, zoe infers every agent it never saw end as `done` from the clock, so a missed ending only shows in that window. `--baseline <zoe> [--baseline-label L]` also checks with another zoe binary at the same moment, to show a scenario catches what a change fixes (build the base branch with `CARGO_TARGET_DIR=target/verify-baseline cargo build --bin zoe` in a worktree of it).
+- `capture <scenario>` makes a scratch project under `$TMPDIR/zoe-verify-<run>/<scenario>/` from the scenario's `seed`, runs the agent there with the stripped environment (`claude -p … --output-format json`, `codex exec --json …`, or `pi -p --mode json …`, which prints the session header first), finds the session by the id the agent printed, and copies every file of it into the evidence directory, then **checks it at once** and exits 0 only if every expectation holds. The at-capture check is the one that counts: once a session has been quiet for about two minutes, zoe infers every agent it never saw end as `done` from the clock, so a missed ending only shows in that window. `--baseline <zoe> [--baseline-label L]` also checks with another zoe binary at the same moment, to show a scenario catches what a change fixes (build the base branch with `CARGO_TARGET_DIR=target/verify-baseline cargo build --bin zoe` in a worktree of it).
 - `check <run-dir> <scenario> [--zoe <binary> --label L]` runs `zoe inspect` again on the capture's copy under `transcript/` (so it works after cleanup) and evaluates the scenario's `expect` block. Use it after changing zoe; it cannot catch a missed ending (see above). Exit 0 when every expectation holds.
 - `tui <run-dir> <scenario> [--speed N] [--keys K …]` replays the capture's copy in zoe inside a private tmux server (`tmux -L zoe-verify-<run>-tui`, 160×45, default `--speed 4`), keeps every distinct screen until it has been still for 3 s, sends any keys and snapshots after each, then checks the scenario's `tui_texts` against every screen seen. The screen keeps only an agent's latest calls, so a single final snapshot would miss earlier ones. Keys are tmux key names: `?` for help, `Tab`, `Escape`, `q`.
 - `--follow` (Claude Code scenarios only) starts `zoe <scratch project>` in a private tmux server **before** the agent runs, snapshots it every 5 s and once at the end. That is the live path: zoe discovering and tailing a session as it is written. The scratch project is under `$TMPDIR`, which on macOS is reached through the `/var` → `/private/var` symlink, so this also proves zoe resolves a folder the way the agents record it. The status bar in `follow-*.txt` should grow from `1 agents · 0 tools` while the agent works; `■ IDLE` during a long command is zoe's liveness, not a lost session.
@@ -80,6 +80,7 @@ Expectations (`expect`) are counted from `zoe inspect` over the scenario's agent
 - **`claude-agents`**: `counter` in the foreground, `quick` and `sleeper` in the background; the main agent sleeps 20 s so `quick` ends mid-turn (its result reaches the session only as a `queued_command` attachment), TaskStops `sleeper` (`killed`), and fails `cat missing.txt`. Read `agent.stdout` if `status stopped` fails: if the stop came after `sleeper` had already ended, the scenario did not happen.
 - **`codex-agents`**: two spawned children waited on in parallel, one failing a command. If `multi_agent` stops being on by default (`codex features list`), nothing spawns and `subagents` fails without zoe being wrong. Read `agent.stdout` if `errors` fails: a `cat missing.txt` joined to another command exits with the last one's status, so nothing failed and the scenario did not happen.
 - **`codex-rewind`**: one thread rewound twice through `thread/revert`, what Esc-Esc does in the TUI. Each rewind continues in a new file, `rollout-<ts>-<thread>_<rollout>.jsonl`; zoe reads them all as the main agent, so the abandoned turn (`bravo.txt`) and the later ones (`delta.txt`, `foxtrot.txt`) are all on screen, and four command turns count 8 calls (Codex's `exec` and the command inside it). zoe without the fix reads the first file only: 4 calls.
+- **`pi-tools`**: every built-in pi tool once (`read`, `grep`, `find`, `ls`, `edit`, `write`, `bash` twice), the last `bash` failing. pi keeps every session in one file; each `toolCall` is a call, ended by the `toolResult` that names it, whose `isError` is the outcome. The summaries are only in the agent's panel, so check the TUI with `--keys Tab`.
 - **`codex-mcp`**: the probe server's four MCP outcomes, plus `tui_texts` for their `server.tool` names. Codex runs MCP calls from inside its `exec` program, so the `exec` call and each call inside it count: `tools` is a floor, not an exact count. If `probe`'s calls are refused like `locked`'s, the approval config stopped working.
 
 ## Evidence
@@ -88,7 +89,7 @@ Everything lands in `target/verify-zoe/<run>/<scenario>/` (ignored by git, survi
 
 - `manifest.json`: agent and version, zoe revision, session id, the session files in the agent's store, scratch paths, tmux sockets.
 - `command.json`, `agent.stdout`, `agent.stderr`: exactly what the agent was asked and said.
-- `transcript/`: a copy of every session file, laid out as in the agent's store (`<project>/<id>.jsonl` and `<id>/subagents/…` for Claude Code, `YYYY/MM/DD/rollout-*.jsonl` for Codex). Promote reads this copy, so it works after cleanup.
+- `transcript/`: a copy of every session file, laid out as in the agent's store (`<project>/<id>.jsonl` and `<id>/subagents/…` for Claude Code, `YYYY/MM/DD/rollout-*.jsonl` for Codex, `--<cwd>--/<ts>_<id>.jsonl` and the folder named after it for pi). Promote reads this copy, so it works after cleanup.
 - `inspect-at-capture.txt`, `check-at-capture.json`: zoe's reading the moment the agent exited, and the verdict per expectation. A baseline's carry its label (`inspect-<label>-at-capture.txt`); a later `check` writes `inspect.txt` and `check.json`.
 - `tui-replay-NNN.txt`, `tui-key-NN.txt`, `follow-NN.txt`: screen snapshots in order.
 
@@ -125,7 +126,7 @@ Fixtures are retired by deleting their folder and goldens, once no one can still
 $V cleanup target/verify-zoe/R1
 ```
 
-Derives every path from the run id and scenario names, never from a manifest's paths: it kills the run's two tmux servers (`zoe-verify-<run>`, `zoe-verify-<run>-tui`), deletes the scratch projects, the Claude Code project and temp folders named after them, and the Codex rollouts whose recorded cwd is exactly a scratch project, so the runs don't clutter `claude --resume` and `codex resume`. That includes a rollout Codex compressed to `.jsonl.zst` after a week, read through the `zstd` command; without it, cleanup says how many it could not check and leaves them. Codex also indexes threads in `~/.codex/state_5.sqlite`; cleanup leaves those rows alone (they point at deleted files). The copies under `transcript/` stay. Never kill tmux or zoe by name, and never delete from the stores by hand.
+Derives every path from the run id and scenario names, never from a manifest's paths: it kills the run's two tmux servers (`zoe-verify-<run>`, `zoe-verify-<run>-tui`), deletes the scratch projects, the Claude Code project and temp folders named after them, the Codex rollouts whose recorded cwd is exactly a scratch project, and pi's folder for a scratch project (in a `--session-dir`, the sessions whose header names it), so the runs don't clutter `claude --resume`, `codex resume` and `pi --resume`. That includes a rollout Codex compressed to `.jsonl.zst` after a week, read through the `zstd` command; without it, cleanup says how many it could not check and leaves them. Codex also indexes threads in `~/.codex/state_5.sqlite`; cleanup leaves those rows alone (they point at deleted files). The copies under `transcript/` stay. Never kill tmux or zoe by name, and never delete from the stores by hand.
 
 Run cleanup after every run, failed ones included, once you have read the evidence.
 
