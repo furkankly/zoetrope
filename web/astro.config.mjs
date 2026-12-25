@@ -171,7 +171,7 @@ export default defineConfig({
             {
               label: 'Open the browser app ↗',
               translations: { 'zh-CN': '打开浏览器应用 ↗' },
-              link: '/app',
+              link: '/app/',
               attrs: { target: '_self' },
               badge: { text: 'wasm', variant: 'tip' },
             },

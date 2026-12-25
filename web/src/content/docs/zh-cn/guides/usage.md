@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code 或 Codex 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:3e9251ae2e60 -->
+<!-- translated from guides/usage.md sha256:f79144d609e8 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -86,7 +86,7 @@ herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 
 界面支持英文和简体中文。原生应用启动时使用系统语言：`LC_ALL`、`LC_MESSAGES` 和 `LANG`
 中第一个设置了的变量；`ZOE_LANG=zh`（或 `en`）只为 zoe 指定语言。浏览器应用和这个网站的其他部分一样，
-每种语言各有一个页面：英文版 [`/app`](/app)，中文版 [`/zh-cn/app`](/zh-cn/app/)。
+每种语言各有一个页面：英文版 [`/app`](/app/)，中文版 [`/zh-cn/app`](/zh-cn/app/)。
 在两个应用中，运行时都可以按 <kbd>L</kbd> 切换；在浏览器中，图周围的页面会随之切换，
 地址也会换成那种语言的页面。命令和 `zoe inspect` 保持英文。
 

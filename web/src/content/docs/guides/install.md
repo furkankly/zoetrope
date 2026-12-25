@@ -11,7 +11,7 @@ compiled to WebAssembly and running in your browser. The browser app needs no in
 The fastest way to try zoetrope is the browser app: it loads a demo session on
 open, and from there you can browse your own sessions or drop in a transcript.
 
-- **[Open the browser app →](/app)**
+- **[Open the browser app →](/app/)**
 
 It runs entirely on your machine (it's WebAssembly served as a static page); your
 transcripts are never uploaded. See [Usage & keys](/guides/usage/) for the controls,

@@ -139,7 +139,7 @@ sit on top of it, one per crate.
   event-conversion layer. The browser has no filesystem, so bytes are handed
   straight to the same engine, whether from the bundled demo, an uploaded
   transcript, or a folder opened through the File System Access API. It is deployed
-  as this site's [`/app`](/app) route, never installed.
+  as this site's [`/app`](/app/) route, never installed.
 
 All IO is local. The input is your filesystem, or in the browser the bytes you hand
 it, and there is no HTTP client anywhere in the dependency tree.
