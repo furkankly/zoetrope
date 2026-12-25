@@ -52,6 +52,43 @@ def scratch_dir(run_id, scenario):
     return os.path.join(tempfile.gettempdir(), f"{SCRATCH_MARK}{run_id}", scenario)
 
 
+def pi_agent_dir(run_id, scenario):
+    """Where a pi capture that needs extensions gets an agent directory of its
+    own, beside its scratch project: the user's pi setup is never touched."""
+    return scratch_dir(run_id, scenario) + ".pi-agent"
+
+
+def make_pi_agent(agent_dir, packages):
+    """An agent directory with the user's login and default model, and the
+    scenario's packages installed by pi itself. Returns pi's install output."""
+    os.makedirs(agent_dir, exist_ok=True)
+    auth = os.path.join(PI_AGENT, "auth.json")
+    if os.path.exists(auth):
+        shutil.copy(auth, os.path.join(agent_dir, "auth.json"))
+        os.chmod(os.path.join(agent_dir, "auth.json"), 0o600)
+    settings = {}
+    try:
+        with open(os.path.join(PI_AGENT, "settings.json")) as f:
+            mine = json.load(f)
+        settings = {k: mine[k] for k in ("defaultProvider", "defaultModel", "defaultThinkingLevel")
+                    if k in mine}
+    except (OSError, ValueError):
+        pass
+    with open(os.path.join(agent_dir, "settings.json"), "w") as f:
+        json.dump(settings, f, indent=1)
+    env = clean_env()
+    env["PI_CODING_AGENT_DIR"] = agent_dir
+    env.pop("PI_CODING_AGENT_SESSION_DIR", None)
+    log = []
+    for pkg in packages:
+        r = subprocess.run(["pi", "install", pkg], cwd=agent_dir, env=env, capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL, timeout=600)
+        log.append(f"$ pi install {pkg}\n{r.stdout}{r.stderr}")
+        if r.returncode != 0:
+            sys.exit(f"verify-zoe: pi install {pkg} failed:\n{r.stdout}{r.stderr}")
+    return "\n".join(log)
+
+
 def path_forms(path):
     """A path as given and as resolved (/var/x is /private/var/x on macOS)."""
     forms = [path, os.path.realpath(path)]
@@ -359,7 +396,7 @@ def pi_dashed(path):
     return "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", path)) + "--"
 
 
-def locate(sc, sid, since):
+def locate(sc, sid, since, store):
     """The files this capture wrote in the agent's own store."""
     if sc["agent"] == "claude":
         roots = glob.glob(os.path.join(CLAUDE_PROJECTS, "*", sid + ".jsonl"))
@@ -375,15 +412,16 @@ def locate(sc, sid, since):
         # The root sits in pi's folder for the working directory (or straight
         # in a --session-dir); whatever the session's agents wrote is in the
         # folder named after it.
-        roots = [p for p in glob.glob(os.path.join(PI_SESSIONS, "**", f"*_{sid}.jsonl"),
+        roots = [p for p in glob.glob(os.path.join(store, "**", f"*_{sid}.jsonl"),
                                       recursive=True) if pi_header(p).get("id") == sid]
         if len(roots) != 1:
             return None
         root = roots[0]
         files = [root]
-        side = os.path.splitext(root)[0]
-        if os.path.isdir(side):
-            files.append(side)
+        # Named after its file's stem, or after its id.
+        for side in (os.path.splitext(root)[0], os.path.join(os.path.dirname(root), sid)):
+            if os.path.isdir(side):
+                files.append(side)
         return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
     roots = glob.glob(os.path.join(CODEX_SESSIONS, "**", f"rollout-*-{sid}.jsonl"), recursive=True)
     if len(roots) != 1:
@@ -406,11 +444,15 @@ def copy_into(files, base, dest):
             shutil.copy2(src, target)
 
 
-def start_follow(run_id, workdir, out_dir):
+def start_follow(run_id, workdir, out_dir, env):
     sock = f"{SCRATCH_MARK}{run_id}"
     subprocess.run(["tmux", "-L", sock, "kill-session", "-t", "follow"], capture_output=True)
+    # zoe looks where the agent writes: a capture's own pi agent directory too.
+    where = ""
+    if env.get("PI_CODING_AGENT_DIR"):
+        where = f"PI_CODING_AGENT_DIR={shlex.quote(env['PI_CODING_AGENT_DIR'])} "
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "follow", "-x", "160", "-y",
-                    "45", f"{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
+                    "45", f"{where}{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
     return sock
 
 
@@ -445,12 +487,23 @@ def cmd_capture(args):
         with open(mpath, "w") as f:
             json.dump(manifest, f, indent=1)
 
+    store = STORES[sc["agent"]]
+    env = clean_env()
+    if sc.get("pi_packages"):
+        agent_dir = pi_agent_dir(run_id, args.scenario)
+        with open(os.path.join(out_dir, "pi-install.txt"), "w") as f:
+            f.write(make_pi_agent(agent_dir, sc["pi_packages"]))
+        env["PI_CODING_AGENT_DIR"] = agent_dir
+        env.pop("PI_CODING_AGENT_SESSION_DIR", None)
+        store = os.path.join(agent_dir, "sessions")
+        manifest["pi_agent_dir"] = agent_dir
+    manifest["store"] = store
     save()
     sock = None
     if args.follow:
         if sc["agent"] == "codex":
             sys.exit("verify-zoe: --follow is for Claude Code and pi scenarios (zoe <dir> follows their project)")
-        sock = start_follow(run_id, workdir, out_dir)
+        sock = start_follow(run_id, workdir, out_dir, env)
         manifest["tmux_socket"] = sock
         save()
     since = time.time()
@@ -468,25 +521,24 @@ def cmd_capture(args):
 
         t = threading.Thread(target=snapper, daemon=True)
         t.start()
-        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+        proc, took = run_agent(sc, workdir, out_dir, env)
         time.sleep(3)
         stop.set()
         t.join()
         snap(sock, "follow", os.path.join(out_dir, "follow-final.txt"))
     else:
-        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+        proc, took = run_agent(sc, workdir, out_dir, env)
     manifest["agent_exit"] = proc.returncode
     manifest["agent_seconds"] = round(took)
     sid = session_id_of(sc, proc.stdout)
     manifest["session_id"] = sid
-    found = locate(sc, sid, since) if sid else None
+    found = locate(sc, sid, since, store) if sid else None
     if not found:
         save()
         sys.exit(f"verify-zoe: the agent exited {proc.returncode} and no session was found "
                  f"(session id {sid!r}); see {out_dir}/agent.stderr")
     manifest.update(found)
-    base = STORES[sc["agent"]]
-    copy_into(found["files"], base, os.path.join(out_dir, "transcript"))
+    copy_into(found["files"], store, os.path.join(out_dir, "transcript"))
     save()
     print(f"session {sid}: {len(found['files'])} file(s), agent exit {proc.returncode}, {round(took)}s")
     # Check now, inside zoe's liveness window: once a session has been quiet
@@ -559,7 +611,7 @@ def manifest_of(run_dir, scenario):
 
 def session_copy(run_dir, scenario, m):
     """The capture's main session file in the evidence copy, which outlives cleanup."""
-    base = STORES[m.get("agent", "codex")]
+    base = m.get("store") or STORES[m.get("agent", "codex")]
     if not m.get("root"):
         sys.exit(f"verify-zoe: the {scenario} capture found no session; nothing to check")
     path = os.path.join(run_dir, scenario, "transcript", os.path.relpath(m["root"], base))
@@ -708,7 +760,9 @@ def anonymizer(m, scenario):
     paths = []
     # The /private form first: the short form is inside it.
     for wd in ("/private" + m["workdir"], m["workdir"]):
-        paths += [(wd, work), (dashed(wd), dashed(work))]
+        paths += [(wd, work), (dashed(wd), dashed(work)),
+                  # pi's folder name for it, and pi extensions' temp folders.
+                  (pi_dashed(wd)[2:-2], pi_dashed(work)[2:-2])]
     for t in ("/private" + tmp, tmp):
         if t != "/tmp":
             paths += [(t, "/tmp"), (dashed(t), "-tmp")]
@@ -1075,6 +1129,11 @@ def cmd_cleanup(args):
                     os.remove(p)
                     removed.append(p)
         elif m.get("agent") == "pi":
+            # A capture's own agent directory, sessions and all.
+            agent_dir = pi_agent_dir(run_id, scenario)
+            if os.path.isdir(agent_dir):
+                shutil.rmtree(agent_dir)
+                removed.append(agent_dir)
             # pi's folder for the scratch path, and in a --session-dir, the
             # sessions whose header names it, with the folders named after them.
             for form in forms:
