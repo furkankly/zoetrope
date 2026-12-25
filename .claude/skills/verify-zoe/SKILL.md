@@ -78,7 +78,7 @@ Expectations (`expect`) are counted from `zoe inspect` over the scenario's agent
 ### The scenarios
 
 - **`claude-agents`**: `counter` in the foreground, `quick` and `sleeper` in the background; the main agent sleeps 20 s so `quick` ends mid-turn (its result reaches the session only as a `queued_command` attachment), TaskStops `sleeper` (`killed`), and fails `cat missing.txt`. Read `agent.stdout` if `status stopped` fails: if the stop came after `sleeper` had already ended, the scenario did not happen.
-- **`codex-agents`**: two spawned children waited on in parallel, one failing a command. If `multi_agent` stops being on by default (`codex features list`), nothing spawns and `subagents` fails without zoe being wrong.
+- **`codex-agents`**: two spawned children waited on in parallel, one failing a command. If `multi_agent` stops being on by default (`codex features list`), nothing spawns and `subagents` fails without zoe being wrong. Read `agent.stdout` if `errors` fails: a `cat missing.txt` joined to another command exits with the last one's status, so nothing failed and the scenario did not happen.
 - **`codex-mcp`**: the probe server's four MCP outcomes, plus `tui_texts` for their `server.tool` names. Codex runs MCP calls from inside its `exec` program, so the `exec` call and each call inside it count: `tools` is a floor, not an exact count. If `probe`'s calls are refused like `locked`'s, the approval config stopped working.
 
 ## Evidence
