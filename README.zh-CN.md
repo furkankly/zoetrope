@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:2ee6baabdd9d -->
+<!-- translated from README.md sha256:c66a67fa19e7 -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -58,7 +58,7 @@ zoetrope 就能找到这些 agent；对于
 和 [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents)，
 它还能读出每个 agent 是如何结束的。其他扩展的 agent 在安静下来后视为结束。
 不保留 agent 会话记录的扩展，就没有可画的内容。omp 自带的 `task` 工具会被完整读取，
-包括嵌套的 agent；omp 17.0.0 之前的会话会显示为 pi。
+包括嵌套的 agent；omp 17.0.0 之前的会话会显示为 pi，并通过路径打开。
 
 ![zoetrope 把一个 Codex CLI 会话回放成流程图](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -135,7 +135,7 @@ zoe inspect <file|id>        # print the session tree and exit (no TUI)
 zoe 会到 agent 写入的地方去找。对 Claude Code 来说是 `~/.claude`，或者它启动时的
 `CLAUDE_CONFIG_DIR`，可以在 shell、`~/.claude/settings.json`
 或托管设置中设置。对 Codex 来说是 `~/.codex`，或者 `CODEX_HOME`。对 pi 来说是
-`~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`。对 omp 来说是
+`~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`，或者它的设置中的 `sessionDir`。对 omp 来说是
 `~/.omp/agent` 及其 profile，或者同样这两个变量，或者 `PI_CONFIG_DIR`、`XDG_DATA_HOME` 把它移到的地方。在与 agent
 相同的环境中运行 zoe，它就能找到会话。
 

@@ -128,17 +128,57 @@ fn omp_dirs_in(env: &impl Env) -> Vec<PathBuf> {
 }
 
 /// pi's session directory, found the way pi finds it: a non-empty
-/// `PI_CODING_AGENT_SESSION_DIR`, else `sessions` in the agent directory, a
-/// non-empty `PI_CODING_AGENT_DIR` or else `.pi/agent` in the home directory.
+/// `PI_CODING_AGENT_SESSION_DIR`, else the `sessionDir` its settings name,
+/// else `sessions` in the agent directory, a non-empty `PI_CODING_AGENT_DIR`
+/// or else `.pi/agent` in the home directory (`main.js`, 1.12.0). The
+/// settings are the agent directory's `settings.json`, under a project's
+/// own `.pi/settings.json`, which [`all_paths`] reads for a project.
 fn session_dir_in(env: &impl Env) -> Option<PathBuf> {
     if let Some(dir) = env.nonempty("PI_CODING_AGENT_SESSION_DIR") {
         return Some(expand_tilde(env, dir.into()));
     }
-    let agent = match env.nonempty("PI_CODING_AGENT_DIR") {
-        Some(dir) => expand_tilde(env, dir.into()),
-        None => env.home()?.join(".pi").join("agent"),
-    };
-    Some(agent.join("sessions"))
+    let agent = pi_agent_dir_in(env)?;
+    session_dir_setting(env, &agent.join("settings.json"), None)
+        .or_else(|| Some(agent.join("sessions")))
+}
+
+/// pi's agent directory: a non-empty `PI_CODING_AGENT_DIR`, or else
+/// `.pi/agent` in the home directory.
+fn pi_agent_dir_in(env: &impl Env) -> Option<PathBuf> {
+    match env.nonempty("PI_CODING_AGENT_DIR") {
+        Some(dir) => Some(expand_tilde(env, dir.into())),
+        None => Some(env.home()?.join(".pi").join("agent")),
+    }
+}
+
+/// The `sessionDir` a pi settings file names, `~` expanded as pi expands it
+/// (`settings-manager.js` `getSessionDir`). pi takes a relative one from the
+/// directory it started in: a project's (`cwd`), for a project's settings;
+/// unknown for the agent directory's, which then names nothing zoe can find.
+fn session_dir_setting(env: &impl Env, file: &Path, cwd: Option<&Path>) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let value = json.get("sessionDir")?.as_str().filter(|v| !v.is_empty())?;
+    let path = expand_tilde(env, value.into());
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        cwd.map(|c| c.join(path))
+    }
+}
+
+/// The session directory a project's own pi settings name, which pi puts
+/// over the agent directory's settings when it starts there; not when
+/// `PI_CODING_AGENT_SESSION_DIR` is set, which comes before both.
+fn project_session_dir_in(env: &impl Env, project: &Path) -> Option<PathBuf> {
+    if env.nonempty("PI_CODING_AGENT_SESSION_DIR").is_some() {
+        return None;
+    }
+    session_dir_setting(
+        env,
+        &project.join(".pi").join("settings.json"),
+        Some(project),
+    )
 }
 
 /// A leading `~` as pi expands it in these two variables.
@@ -197,6 +237,13 @@ fn id_of_folder(name: &str) -> Option<&str> {
 /// `None` for a file that is in no session's folder. Stops at pi's folder
 /// for a working directory, `--<cwd>--`, and at a session directory zoe
 /// looks in: nothing above either is a session's.
+///
+/// A folder on this disk is a session's when that session's root file is
+/// beside it, whatever the folder is called: a session directory named
+/// anywhere, under a folder that only looks like one, is not taken for an
+/// agent, and a session given its own id (`--session-id`) keeps its agents.
+/// A path that is not on this disk, as the browser hands them over, is
+/// judged by its folders' names: `<ts>_<id>`, or a uuid.
 pub fn session_folder(path: &Path) -> Option<(&Path, &str)> {
     session_folder_below(path, &all_homes())
 }
@@ -213,7 +260,13 @@ fn session_folder_below<'a>(path: &'a Path, stops: &[PathBuf]) -> Option<(&'a Pa
         if stops.iter().any(|s| s == dir) {
             break;
         }
-        if let Some(id) = id_of_folder(name) {
+        let id = if dir.is_dir() {
+            Some(id_of_folder(name).unwrap_or(name))
+                .filter(|id| root_file_of(dir, id).is_some_and(|root| root.is_file()))
+        } else {
+            id_of_folder(name)
+        };
+        if let Some(id) = id {
             found = Some((dir, id));
         }
     }
@@ -259,18 +312,39 @@ pub fn agent_at(named: &str, names: &[&str], root: &str) -> Option<String> {
 /// the folder of session `root`, as its header records it: `parentSession`,
 /// the path of the spawner's file (`/fork`'s field, which extensions and
 /// omp reuse) or its bare id. The main agent when the header names the
-/// session itself, names nothing, or names something outside the session.
+/// session itself, the agent itself, or something outside the session.
+///
+/// A header that names nothing leaves the file's place to say: inside the
+/// folder named after an agent's file, beside it on disk, it is that
+/// agent's (omp keeps a subagent's advisor at `<Sub>/__advisor.jsonl`);
+/// anywhere else, the main agent's.
 fn parent_of(path: &Path, folder: &Path, root: &str, header: &Header) -> String {
     let main = || MAIN_ID.to_string();
-    let Some(named) = header.parent_session.as_deref().map(str::trim) else {
-        return main();
+    let Some(named) = header
+        .parent_session
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    else {
+        return owner_by_place(path, folder).unwrap_or_else(main);
     };
-    if named.is_empty() || named == root {
+    if named == root {
         return main();
     }
+    let own = path.strip_prefix(folder).ok().map(|rel| {
+        let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+        let joined = parts.join("/");
+        joined
+            .strip_suffix(".jsonl")
+            .or_else(|| joined.strip_suffix(".jsonl.gz"))
+            .unwrap_or(&joined)
+            .to_string()
+    });
     let folder_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if named.contains(['/', '\\']) || named.ends_with(".jsonl") {
-        return agent_at(named, &[folder_name, root], root).unwrap_or_else(main);
+        return agent_at(named, &[folder_name, root], root)
+            .filter(|parent| Some(parent) != own.as_ref())
+            .unwrap_or_else(main);
     }
     // A bare id: the folder named after it, above this file.
     path.ancestors()
@@ -290,6 +364,23 @@ fn parent_of(path: &Path, folder: &Path, root: &str, header: &Header) -> String 
                 .join("/")
         })
         .unwrap_or_else(main)
+}
+
+/// The agent whose file names the folder `path` is in, inside the session's
+/// `folder`, when that file is beside the folder on disk.
+fn owner_by_place(path: &Path, folder: &Path) -> Option<String> {
+    let dir = path.parent()?;
+    let rel = dir.strip_prefix(folder).ok()?;
+    let name = dir.file_name()?.to_str()?;
+    let up = dir.parent()?;
+    if rel.as_os_str().is_empty()
+        || !(up.join(format!("{name}.jsonl")).is_file()
+            || up.join(format!("{name}.jsonl.gz")).is_file())
+    {
+        return None;
+    }
+    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    Some(parts.join("/"))
 }
 
 /// What the folder of the session `file` belongs to can be called: the
@@ -410,7 +501,11 @@ fn candidates_in(dir: &Path) -> Vec<PathBuf> {
 /// a matching id, `since` those written since; a project scope cannot prune,
 /// the working directory is inside the file.
 pub fn all_paths(provider: Provider, scope: &Scope) -> Vec<PathBuf> {
-    homes(provider)
+    let project = match (provider, &scope.project) {
+        (Provider::Pi, Some(project)) => project_session_dir_in(&System, project),
+        _ => None,
+    };
+    distinct(project.into_iter().chain(homes(provider)))
         .iter()
         .flat_map(|dir| paths_under(dir, scope))
         .collect()
@@ -502,10 +597,13 @@ pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
         .map(|(dir, stem)| dir.join(stem))
         .into_iter()
         .collect();
-    if is_uuid(&file.session)
-        && let Some(parent) = root.parent()
-    {
-        folders.push(parent.join(&file.session));
+    // The folder named after the session's id, as tintinweb keeps its
+    // agents: a uuid, or the id the session was given.
+    if let Some(parent) = root.parent() {
+        let by_id = parent.join(&file.session);
+        if !folders.contains(&by_id) {
+            folders.push(by_id);
+        }
     }
     let found: Vec<PathBuf> = folders.iter().flat_map(|f| files_in(f)).collect();
     std::iter::once(root).chain(found).collect()
@@ -683,6 +781,147 @@ mod tests {
         assert_eq!(related_paths(&c), [root.clone(), child.clone()]);
         assert_eq!(related_paths(&r), [root.clone(), child]);
         assert_eq!(paths_under(&dir, &Scope::id(&ROOT_ID[..8])), [root]);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    /// pi's `sessionDir` setting, after `PI_CODING_AGENT_SESSION_DIR` and
+    /// before the agent directory's `sessions`; a project's own settings
+    /// over the agent directory's.
+    #[test]
+    fn pis_settings_can_move_its_session_directory() {
+        let home = crate::provider::env::scratch("pi-settings");
+        let set = |file: &Path, value: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let json = serde_json::json!({ "sessionDir": value });
+            std::fs::write(file, json.to_string()).unwrap();
+        };
+        let global = home.join(".pi/agent/settings.json");
+        set(&global, "~/pi-sessions");
+        let env = Fake::home(&home);
+        assert_eq!(session_dir_in(&env), Some(home.join("pi-sessions")));
+        assert_eq!(
+            session_dir_in(&Fake::home(&home).var("PI_CODING_AGENT_SESSION_DIR", "/srv/s")),
+            Some(PathBuf::from("/srv/s"))
+        );
+        // Relative to wherever pi started: nothing zoe can find.
+        set(&global, "elsewhere");
+        assert_eq!(session_dir_in(&env), Some(home.join(".pi/agent/sessions")));
+        // A project's, relative to the project.
+        let project = home.join("work/p");
+        set(&project.join(".pi/settings.json"), "local-sessions");
+        assert_eq!(
+            project_session_dir_in(&env, &project),
+            Some(project.join("local-sessions"))
+        );
+        assert_eq!(
+            project_session_dir_in(
+                &Fake::home(&home).var("PI_CODING_AGENT_SESSION_DIR", "/srv/s"),
+                &project
+            ),
+            None
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// On disk, a folder is a session's only when that session's root is
+    /// beside it: a session directory under a uuid-named folder keeps its
+    /// roots roots, and a session given its own id keeps its agents.
+    #[test]
+    fn a_folder_on_disk_is_a_sessions_when_its_root_is_beside_it() {
+        let base = crate::provider::env::scratch("pi-folders");
+        let root_header = |id: &str| {
+            format!(
+                r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-25T17:27:14.897Z","cwd":"/w/p"}}"#
+            )
+        };
+        // `--session-dir` under a folder named like a session.
+        let dir = base.join("b7e64345-de00-4850-b94c-d38b313a56c1/sessions");
+        std::fs::create_dir_all(dir.join(STEM)).unwrap();
+        let root = dir.join(format!("{STEM}.jsonl"));
+        std::fs::write(&root, format!("{}\n", root_header(ROOT_ID))).unwrap();
+        let r = session_file(&root).unwrap();
+        assert_eq!((r.session.as_str(), &r.role), (ROOT_ID, &FileRole::Root));
+        let child = dir.join(STEM).join("Reader.jsonl");
+        std::fs::write(&child, format!("{}\n", head(None))).unwrap();
+        assert_eq!(session_file(&child).unwrap().session, ROOT_ID);
+
+        // tintinweb's folder for a session started with `--session-id mine`.
+        let cwd = base.join("--w-p--");
+        let mine = cwd.join("2026-12-25T17-27-14-897Z_mine.jsonl");
+        std::fs::create_dir_all(cwd.join("mine")).unwrap();
+        std::fs::write(&mine, format!("{}\n", root_header("mine"))).unwrap();
+        let agent = cwd.join("mine/2026-12-25T18-00-00-000Z_c1.jsonl");
+        let parent = serde_json::to_string(mine.to_str().unwrap()).unwrap();
+        std::fs::write(
+            &agent,
+            format!("{}\n", head(Some(&parent[1..parent.len() - 1]))),
+        )
+        .unwrap();
+        let a = session_file(&agent).unwrap();
+        assert_eq!(
+            (a.session.as_str(), &a.role),
+            (
+                "mine",
+                &FileRole::Agent {
+                    parent: MAIN_ID.into()
+                }
+            )
+        );
+        let m = session_file(&mine).unwrap();
+        assert_eq!(related_paths(&m), [mine.clone(), agent]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A header that names no parent: the file's place says whose it is.
+    /// omp writes each agent's advisor beside the agent's own transcript,
+    /// `<session>/__advisor.jsonl` and `<session>/<Sub>/__advisor.jsonl`
+    /// (`advisor/transcript-recorder.ts`, 19.8.14). A header that names the
+    /// agent's own file names no parent either.
+    #[test]
+    fn a_parentless_file_belongs_to_the_agent_whose_folder_holds_it() {
+        let dir = crate::provider::env::scratch("omp-advisor").join("-work-p");
+        let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T18:00:00.000Z","pad":"    "}"#;
+        let root_header = format!(
+            r#"{{"type":"session","version":3,"id":"{ROOT_ID}","timestamp":"2026-12-25T17:27:14.897Z","cwd":"/w/p"}}"#
+        );
+        let root = dir.join(format!("{STEM}.jsonl"));
+        std::fs::create_dir_all(dir.join(STEM).join("Sub")).unwrap();
+        std::fs::write(&root, format!("{title}\n{root_header}\n")).unwrap();
+        let quoted = |p: &Path| serde_json::to_string(p.to_str().unwrap()).unwrap();
+        let sub = dir.join(STEM).join("Sub.jsonl");
+        std::fs::write(
+            &sub,
+            format!(
+                "{title}\n{}\n",
+                head(Some(&quoted(&root)[1..quoted(&root).len() - 1]))
+            ),
+        )
+        .unwrap();
+        let parent = |p: &Path| match session_file(p).unwrap().role {
+            FileRole::Agent { parent } => parent,
+            role => panic!("{role:?}"),
+        };
+        let advisor = dir.join(STEM).join("__advisor.jsonl");
+        std::fs::write(&advisor, format!("{title}\n{}\n", head(None))).unwrap();
+        assert_eq!(parent(&advisor), MAIN_ID);
+        let sub_advisor = dir.join(STEM).join("Sub").join("__advisor.jsonl");
+        std::fs::write(&sub_advisor, format!("{title}\n{}\n", head(None))).unwrap();
+        assert_eq!(parent(&sub_advisor), "Sub");
+        // A folder no agent's file names: the main agent's.
+        std::fs::create_dir_all(dir.join(STEM).join("tasks")).unwrap();
+        let loose = dir.join(STEM).join("tasks").join("x.jsonl");
+        std::fs::write(&loose, format!("{title}\n{}\n", head(None))).unwrap();
+        assert_eq!(parent(&loose), MAIN_ID);
+        // Its own file.
+        std::fs::write(
+            &sub,
+            format!(
+                "{title}\n{}\n",
+                head(Some(&quoted(&sub)[1..quoted(&sub).len() - 1]))
+            ),
+        )
+        .unwrap();
+        assert_eq!(parent(&sub), MAIN_ID);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

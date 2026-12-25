@@ -236,9 +236,10 @@ fn where_looked(homes: &[(Provider, PathBuf)]) -> String {
         out.push_str(&format!("\n  {} ({})", home.display(), p.name()));
     }
     out.push_str(
-        "\nfor sessions kept elsewhere, set CLAUDE_CONFIG_DIR, CODEX_HOME or \
-         PI_CODING_AGENT_DIR as the agent had it, or list the folders in ZOE_CLAUDE_DIRS, \
-         ZOE_CODEX_HOMES, ZOE_PI_SESSION_DIRS or ZOE_OMP_SESSION_DIRS",
+        "\nfor sessions kept elsewhere, set CLAUDE_CONFIG_DIR, CODEX_HOME, \
+         PI_CODING_AGENT_DIR or PI_CODING_AGENT_SESSION_DIR as the agent had it, or list \
+         the folders in ZOE_CLAUDE_DIRS, ZOE_CODEX_HOMES, ZOE_PI_SESSION_DIRS or \
+         ZOE_OMP_SESSION_DIRS",
     );
     out
 }

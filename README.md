@@ -59,7 +59,8 @@ the session, and reads how each one ended from
 and [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents).
 Another extension's agents end when they go quiet. An extension that keeps no
 transcript of an agent leaves nothing to draw. omp's own `task` tool is read in
-full, nested agents included; sessions from omp before 17.0.0 show as pi.
+full, nested agents included; a session from omp before 17.0.0 shows as pi and
+opens by its path.
 
 ![zoetrope replaying a Codex CLI session as a flow graph](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -139,7 +140,8 @@ scrub, follow, pause, jump back to live.
 zoe looks where the agents write. For Claude Code that is `~/.claude`, or the
 `CLAUDE_CONFIG_DIR` it starts with, set in your shell, in `~/.claude/settings.json`
 or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. For pi it is
-`~/.pi/agent`, or `PI_CODING_AGENT_DIR`, or `PI_CODING_AGENT_SESSION_DIR`. For omp it
+`~/.pi/agent`, or `PI_CODING_AGENT_DIR`, or `PI_CODING_AGENT_SESSION_DIR`, or the
+`sessionDir` in its settings. For omp it
 is `~/.omp/agent` and its profiles, or the same two variables, or where `PI_CONFIG_DIR`
 or `XDG_DATA_HOME` moved it. Run zoe in the same
 environment as the agent and it finds the session.
