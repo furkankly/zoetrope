@@ -227,7 +227,10 @@ pub struct AgentInfo {
     /// are time-derived (`Running` while active, `Done` when quiet, reversible).
     pub(crate) terminal: bool,
     pub model: Option<String>,
-    /// Tool calls in observed order.
+    /// Tool calls in the order they started. An agent's calls usually
+    /// arrive in that order, from its one file; a Codex thread rewound to an
+    /// earlier prompt continues in another file, read alongside the first,
+    /// so its calls are placed by time, not by which file was read first.
     pub(crate) tool_calls: Vector<ToolCallInfo>,
     /// tool_use id → index into `tool_calls`, so the per-entry dedup check and
     /// per-result completion are O(1) instead of scanning every prior call
@@ -504,7 +507,9 @@ impl SessionModel {
                 // wherever it lands, not only when it's the trailing prompt. A
                 // genuine repeat at a *different* ts is kept.
                 if !self.prompts.iter().any(|p| p.excerpt == ex && p.ts == ts) {
-                    self.prompts.push_back(PromptInfo { excerpt: ex, ts });
+                    // In time order, for the same reason as tool calls.
+                    let at = time_slot(self.prompts.iter().map(|p| p.ts), ts);
+                    self.prompts.insert(at, PromptInfo { excerpt: ex, ts });
                 }
             }
             FactKind::Prompt(_) => {}
@@ -519,15 +524,25 @@ impl SessionModel {
                 if let Some(a) = self.agents.get_mut(id)
                     && !a.tool_index.contains_key(call)
                 {
-                    a.tool_index.insert(call.clone(), a.tool_calls.len());
-                    a.tool_calls.push_back(ToolCallInfo {
-                        id: call.clone(),
-                        name: name.clone(),
-                        summary: summary.clone(),
-                        ts: fact.ts,
-                        end_ts: None,
-                        state: ToolState::Pending,
-                    });
+                    let at = time_slot(a.tool_calls.iter().map(|t| t.ts), fact.ts);
+                    if at < a.tool_calls.len() {
+                        // Placed before calls already held: their indexes move.
+                        for (_, i) in a.tool_index.iter_mut().filter(|(_, i)| **i >= at) {
+                            *i += 1;
+                        }
+                    }
+                    a.tool_index.insert(call.clone(), at);
+                    a.tool_calls.insert(
+                        at,
+                        ToolCallInfo {
+                            id: call.clone(),
+                            name: name.clone(),
+                            summary: summary.clone(),
+                            ts: fact.ts,
+                            end_ts: None,
+                            state: ToolState::Pending,
+                        },
+                    );
                 }
             }
             // Provenance: why the agent this call spawns will exist. The
@@ -985,6 +1000,20 @@ fn excerpt(s: &str) -> String {
     } else {
         one
     }
+}
+
+/// Where an entry dated `ts` goes in a list kept in time order: after
+/// every entry not later than it, so equal times keep arrival order and the
+/// usual in-order arrival lands at the end without moving anything. An
+/// undated entry goes at the end.
+fn time_slot(
+    held: impl DoubleEndedIterator<Item = Option<DateTime<Utc>>> + ExactSizeIterator,
+    ts: Option<DateTime<Utc>>,
+) -> usize {
+    let len = held.len();
+    let Some(ts) = ts else { return len };
+    let later = held.rev().take_while(|t| t.is_some_and(|t| t > ts)).count();
+    len - later
 }
 
 #[cfg(test)]
@@ -1754,6 +1783,54 @@ mod tests {
             source,
             entry: entry(&line),
         }
+    }
+
+    /// One agent's records can come from two files read side by side (a
+    /// rewound Codex thread): a call or prompt that arrives late but happened
+    /// earlier takes its place in time, and its completion still finds it.
+    #[test]
+    fn calls_and_prompts_keep_time_order_whatever_arrives_first() {
+        let mut m = SessionModel::new("s1".into());
+        let at = |t: &str| Some(t.parse::<DateTime<Utc>>().unwrap());
+        let fact = |t: &str, kind: FactKind| Fact {
+            agent: Some(MAIN_ID.to_string()),
+            ts: at(t),
+            kind,
+        };
+        let start = |call: &str| FactKind::ToolStart {
+            call: call.into(),
+            name: "exec".into(),
+            summary: None,
+        };
+        // The later file first, then the earlier one.
+        m.apply_fact(&fact(
+            "2026-12-25T16:31:47Z",
+            FactKind::Prompt("DELTA".into()),
+        ));
+        m.apply_fact(&fact("2026-12-25T16:31:48Z", start("late")));
+        m.apply_fact(&fact(
+            "2026-12-25T16:31:40Z",
+            FactKind::Prompt("ALPHA".into()),
+        ));
+        m.apply_fact(&fact("2026-12-25T16:31:42Z", start("early")));
+        m.apply_fact(&fact(
+            "2026-12-25T16:31:43Z",
+            FactKind::ToolEnd {
+                call: "early".into(),
+                outcome: Outcome::Err,
+            },
+        ));
+        let main = m.agent(MAIN_ID).unwrap();
+        let calls: Vec<(&str, ToolState)> = main
+            .tool_calls()
+            .map(|t| (t.id.as_str(), t.state))
+            .collect();
+        assert_eq!(
+            calls,
+            [("early", ToolState::Err), ("late", ToolState::Pending)]
+        );
+        let prompts: Vec<&str> = m.prompts.iter().map(|p| p.excerpt.as_str()).collect();
+        assert_eq!(prompts, ["ALPHA", "DELTA"]);
     }
 
     #[test]
