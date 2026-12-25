@@ -556,6 +556,16 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
             <code>~/.codex/sessions</code>
             <button class="copy-btn" data-path="~/.codex/sessions" title={w('copyTitle')} data-i18n="copy" data-i18n-title="copyTitle">{w('copy')}</button>
           </p>
+          <p>
+            <span data-i18n="helpPi">{w('helpPi')}</span>
+            <code>~/.pi/agent/sessions</code>
+            <button class="copy-btn" data-path="~/.pi/agent/sessions" title={w('copyTitle')} data-i18n="copy" data-i18n-title="copyTitle">{w('copy')}</button>
+          </p>
+          <p>
+            <span data-i18n="helpOmp">{w('helpOmp')}</span>
+            <code>~/.omp/agent/sessions</code>
+            <button class="copy-btn" data-path="~/.omp/agent/sessions" title={w('copyTitle')} data-i18n="copy" data-i18n-title="copyTitle">{w('copy')}</button>
+          </p>
           <p class="help-dim" data-i18n="helpHidden">{w('helpHidden')}</p>
           <ol class="help-steps">
             <li data-i18n-html="stepMac" set:html={w('stepMac')} />
@@ -642,13 +652,17 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         return `${bytes} B`;
       }
 
-      // A file an agent compressed once finished (Codex's `.jsonl.zst`) is
-      // zstd, told by its first bytes as the engine tells it, and decoded by
-      // the engine. Nothing appends to it in that form: read whole, once.
-      const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+      // A file an agent compressed once finished (Codex's `.jsonl.zst`, a
+      // session `omp gc` archived as `.jsonl.gz`) is zstd or gzip, told by its
+      // first bytes as the engine tells it, and decoded by the engine.
+      // Nothing appends to it in that form: read whole, once.
+      const MAGICS = [
+        [0x28, 0xb5, 0x2f, 0xfd],
+        [0x1f, 0x8b],
+      ];
       async function compressed(file) {
         const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-        return head.length === 4 && ZSTD_MAGIC.every((b, i) => head[i] === b);
+        return MAGICS.some((m) => head.length >= m.length && m.every((b, i) => head[i] === b));
       }
       async function inflated(file) {
         const text = zoetrope_inflate(new Uint8Array(await file.arrayBuffer()));
@@ -701,7 +715,7 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         }
         return summary;
       }
-      const PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', pi: 'pi' };
+      const PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', pi: 'pi', omp: 'omp' };
       function describe(summary, label) {
         const who = PROVIDER_NAME[summary.provider] ?? summary.provider;
         const n = Math.max(summary.files - 1, 0);
@@ -735,9 +749,10 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         claude: /"name":"(?:Agent|Task|Workflow)"/,
         codex: /"name":"spawn_agent"/,
         // pi extensions' records of the agents they ran; omp's task results.
-        pi: /"sessionFile":"|"customType":"(?:subagents:record|subagent-notify)"|"projectAgentsDir":/,
+        pi: /"sessionFile":"|"customType":"(?:subagents:record|subagent-notify)"/,
+        omp: /"projectAgentsDir":/,
       };
-      const MAIN_ONLY = { claude: 'mainOnlyClaude', codex: 'mainOnlyCodex', pi: 'mainOnlyPi' };
+      const MAIN_ONLY = { claude: 'mainOnlyClaude', codex: 'mainOnlyCodex', pi: 'mainOnlyPi', omp: 'mainOnlyPi' };
 
       async function loadFiles(fileList) {
         if (!ready) return;
@@ -1087,6 +1102,163 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         return '';
       }
 
+      // ── pi and omp: `~/.pi/agent/sessions/<cwd>/<ts>_<id>.jsonl` ──────────
+      // One format, two agents: omp, pi's fork, keeps the same files under
+      // `~/.omp/agent/sessions`, and `omp gc` archives cold ones gzipped under
+      // `archive/sessions`. A session is a root file directly in a working
+      // directory's folder, or in a `--session-dir`; the agents an extension
+      // or omp's task tool spawned are in the folder named after it (its
+      // stem, or its id), at any depth. Which agent wrote a root, and its
+      // session, is the engine's to say, from its first lines.
+      const PI_ROOT = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_.+\.jsonl(\.gz)?$/;
+      const piStem = (name) => name.replace(/\.jsonl(\.gz)?$/, '');
+      const isSessionFolder = (name) => PI_ROOT.test(`${name}.jsonl`);
+
+      // What a root is, by its first lines, as the engine sees it. null for a
+      // file that is no root of a pi or omp session.
+      async function piMeta(path, x) {
+        try {
+          const f = JSON.parse(zoetrope_session_file(path, await headOf(x, 65536)));
+          if ((f.provider !== 'pi' && f.provider !== 'omp') || !f.session || !f.root) return null;
+          return { provider: f.provider, session: f.session, cwd: f.project || '' };
+        } catch {
+          return null;
+        }
+      }
+
+      // From whatever the user picked down to pi's and omp's session
+      // directories: `.pi` or `.omp` (anchors), an agent directory, its
+      // `sessions` (and omp's `archive/sessions`), omp's profiles, or a
+      // directory holding sessions itself. Only directories with a root in
+      // them are kept.
+      async function detectPi(dir, depth = 0) {
+        if (depth > 5) return [];
+        const out = [];
+        for (const anchor of ['.pi', '.omp']) {
+          const a = await getDir(dir, anchor);
+          if (a) out.push(...(await detectPi(a, depth + 1)));
+        }
+        const agent = await getDir(dir, 'agent');
+        if (agent) out.push(...(await detectPi(agent, depth + 1)));
+        const profiles = await getDir(dir, 'profiles');
+        if (profiles) {
+          for await (const [, h] of profiles.entries()) if (h.kind === 'directory') out.push(...(await detectPi(h, depth + 1)));
+        }
+        const sessions = await getDir(dir, 'sessions');
+        const archive = await getDir(dir, 'archive');
+        const archived = archive && (await getDir(archive, 'sessions'));
+        for (const d of [sessions, archived]) if (d && (await piRoots(d, 1)).length) out.push(d);
+        if (!out.length && (await piRoots(dir, 1)).length) out.push(dir);
+        return out;
+      }
+
+      // The roots in a session directory: the files directly in it and in
+      // each folder directly under it, never inside a session's own folder.
+      // [{path, name, handle, parent}], path relative to the directory, as
+      // the engine places the session's files. A plain file beside its
+      // archived copy is the one. Stops at `limit` roots.
+      async function piRoots(dir, limit = Infinity) {
+        const out = [];
+        const take = async (folder, prefix) => {
+          const here = [];
+          for await (const [name, h] of folder.entries()) {
+            if (h.kind === 'file' && PI_ROOT.test(name)) here.push({ path: prefix + name, name, handle: h, parent: folder });
+          }
+          const names = new Set(here.map((r) => r.name));
+          out.push(...here.filter((r) => !(r.name.endsWith('.gz') && names.has(r.name.slice(0, -3)))));
+        };
+        await take(dir, '');
+        for await (const [name, h] of dir.entries()) {
+          if (out.length >= limit) break;
+          if (h.kind === 'directory' && !isSessionFolder(name)) await take(h, `${name}/`);
+        }
+        return out;
+      }
+
+      // A session's files right now: its root, and every `.jsonl` at any
+      // depth in the folders named after it. Walked again on every live poll,
+      // so an agent spawned later joins; what is no transcript the engine
+      // passes over.
+      function piSession(root) {
+        const dir = root.path.slice(0, root.path.length - root.name.length);
+        const stem = piStem(root.name);
+        const folders = [...new Set([stem, stem.slice(25)])];
+        return async () => {
+          const out = [{ path: root.path, handle: root.handle, whole: false }];
+          const walk = async (d, path) => {
+            for await (const [name, h] of d.entries()) {
+              if (h.kind === 'directory') await walk(h, `${path}/${name}`);
+              else if (name.endsWith('.jsonl')) out.push({ path: `${path}/${name}`, handle: h, whole: false });
+            }
+          };
+          for (const name of folders) {
+            const d = await getDir(root.parent, name);
+            if (d) await walk(d, dir + name);
+          }
+          return out;
+        };
+      }
+
+      // A session's title, as zoe names it: the name given to it (omp's
+      // title line, pi's /name), the last one, else its first prompt.
+      async function piTitle(file) {
+        try {
+          const head = await headOf(file, 262144);
+          let name = '';
+          let prompt = '';
+          for (const line of head.split('\n')) {
+            if (!line.includes('"title"') && !line.includes('"session_info"') && !(line.includes('"user"') && !prompt)) continue;
+            let o;
+            try {
+              o = JSON.parse(line);
+            } catch {
+              continue;
+            }
+            if ((o.type === 'title' || o.type === 'title_change') && o.title?.trim()) name = o.title;
+            else if (o.type === 'session_info' && o.name?.trim()) name = o.name;
+            else if (!prompt && o.type === 'message' && o.message?.role === 'user') {
+              const c = o.message.content;
+              prompt = typeof c === 'string' ? c : (c ?? []).filter((p) => p?.type === 'text').map((p) => p.text).join(' ');
+            }
+          }
+          return (name || prompt).replace(/\s+/g, ' ').trim().slice(0, 90);
+        } catch {
+          return '';
+        }
+      }
+
+      async function piSessionList(stores) {
+        const sessions = [];
+        for (const store of stores) {
+          for (const root of await piRoots(store)) {
+            const meta = await piMeta(root.path, root.handle);
+            if (!meta) continue;
+            let lastModified = 0,
+              size = 0,
+              title = '';
+            try {
+              const file = await root.handle.getFile();
+              lastModified = file.lastModified;
+              size = file.size;
+              title = await piTitle(file);
+            } catch {}
+            sessions.push({
+              provider: meta.provider,
+              uuid: meta.session,
+              title,
+              lastModified,
+              size,
+              project: meta.cwd.split('/').filter(Boolean).pop() || '',
+              files: piSession(root),
+            });
+          }
+        }
+        return finishList(sessions);
+      }
+
+      // Whose sessions a list is: pi's, omp's, or both, for its heading.
+      const piWho = (sessions) => [...new Set(sessions.map((s) => s.provider))].sort().join(' · ') || 'pi';
+
       function finishList(sessions) {
         sessions.sort((a, b) => b.lastModified - a.lastModified);
         if (sessions[0] && Date.now() - sessions[0].lastModified < 60000) sessions[0].live = true;
@@ -1108,28 +1280,34 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         }
         say('scanning');
         let claude = null,
-          codex = null;
+          codex = null,
+          pi = [];
         try {
           claude = await detectClaude(dir);
           codex = await detectCodex(dir);
+          pi = await detectPi(dir);
         } catch (e) {
           say('errReadFolder', { error: e?.message ?? e }, { err: true });
           return;
         }
-        if (!claude && !codex) {
+        const rows = [];
+        if (claude) rows.push({ label: 'Claude Code', subtitle: '~/.claude/projects', onPick: () => openClaude(claude) });
+        if (codex) rows.push({ label: 'Codex', subtitle: '~/.codex/sessions', onPick: () => openCodex(codex) });
+        if (pi.length) rows.push({ label: 'pi · omp', subtitle: '~/.pi/agent/sessions · ~/.omp/agent/sessions', onPick: () => openPi(pi) });
+        if (!rows.length) {
           say('errNoSessionsThere', {}, { err: true });
           return;
         }
-        if (claude && codex) {
-          // A home folder: both agents live here. Ask which.
-          showRepoPicker([
-            { label: 'Claude Code', subtitle: '~/.claude/projects', onPick: () => openClaude(claude) },
-            { label: 'Codex', subtitle: '~/.codex/sessions', onPick: () => openCodex(codex) },
-          ]);
-          return;
-        }
-        if (claude) openClaude(claude);
-        else openCodex(codex);
+        // A home folder: several agents live here. Ask which.
+        if (rows.length > 1) showRepoPicker(rows);
+        else rows[0].onPick();
+      }
+
+      async function openPi(stores) {
+        say('scanning');
+        const sessions = await piSessionList(stores);
+        if (!sessions.length) return say('errNoPiSessions', {}, { err: true });
+        showSessionPicker(sessions, piWho(sessions));
       }
 
       async function openClaude(found) {
@@ -1226,6 +1404,39 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         return finishList(sessions);
       }
 
+      // pi's and omp's roots among the files handed over, each with the files
+      // in the folders named after it: the same layout the handles walk.
+      async function piFromFiles(files) {
+        const where = (f) => f.webkitRelativePath || f.name;
+        const byPath = new Map(files.map((f) => [where(f), f]));
+        const sessions = [];
+        for (const f of files) {
+          if (!PI_ROOT.test(f.name)) continue;
+          const path = where(f);
+          if (path.split('/').slice(0, -1).some(isSessionFolder)) continue;
+          if (f.name.endsWith('.gz') && byPath.has(path.slice(0, -3))) continue; // the plain copy is the one
+          const meta = await piMeta(path, f);
+          if (!meta) continue;
+          const dir = path.slice(0, path.length - f.name.length);
+          const stem = piStem(f.name);
+          const prefixes = [...new Set([stem, stem.slice(25)])].map((n) => `${dir}${n}/`);
+          const items = [{ path, file: f, whole: false }];
+          for (const [p, g] of byPath) {
+            if (p.endsWith('.jsonl') && prefixes.some((x) => p.startsWith(x))) items.push({ path: p, file: g, whole: false });
+          }
+          sessions.push({
+            provider: meta.provider,
+            uuid: meta.session,
+            title: await piTitle(f),
+            lastModified: Math.max(...items.map((x) => x.file.lastModified || 0)),
+            size: items.reduce((n, x) => n + (x.file.size || 0), 0),
+            project: meta.cwd.split('/').filter(Boolean).pop() || '',
+            files: async () => items,
+          });
+        }
+        return finishList(sessions);
+      }
+
       async function loadFolderFiles(fileList) {
         if (!ready) return;
         const files = Array.from(fileList);
@@ -1233,7 +1444,8 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         say('scanning');
         const repos = claudeFromFiles(files);
         const codex = await codexFromFiles(files);
-        if (!repos.length && !codex.length) {
+        const pi = await piFromFiles(files);
+        if (!repos.length && !codex.length && !pi.length) {
           say('errNoSessionsInFolder', {}, { err: true });
           return;
         }
@@ -1243,7 +1455,8 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
             const name = r.prefix.split('/').pop() || r.prefix;
             return { label: prettyRepo(name), subtitle: r.prefix, onPick: () => openFileRepo(r) };
           });
-        if (codex.length) rows.push({ label: 'Codex', subtitle: () => t('codexCount', { n: codex.length }), onPick: () => showSessionPicker(codex, 'Codex') });
+        if (codex.length) rows.push({ label: 'Codex', subtitle: () => t('sessionCount', { n: codex.length }), onPick: () => showSessionPicker(codex, 'Codex') });
+        if (pi.length) rows.push({ label: piWho(pi), subtitle: () => t('sessionCount', { n: pi.length }), onPick: () => showSessionPicker(pi, piWho(pi)) });
         if (rows.length === 1) rows[0].onPick();
         else showRepoPicker(rows);
       }
@@ -1312,6 +1525,7 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
           note.textContent = t('noLive');
           sessionList.appendChild(note);
         }
+        const mixed = new Set(sessions.map((s) => s.provider)).size > 1;
         for (const s of sessions) {
           const row = document.createElement('button');
           row.className = 'session-row' + (s.live ? ' live' : '');
@@ -1322,7 +1536,10 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
           meta.className = 's-meta';
           const badge = s.live ? `<span class="dot">●</span> ${escapeHtml(t('liveBadge'))} · ` : '';
           const project = s.project ? ` · ${s.project}` : '';
-          meta.innerHTML = badge + escapeHtml(`${relTime(s.lastModified)} · ${fmtSize(s.size)} · ${s.uuid.slice(0, 8)}${project}`);
+          // A list of more than one agent's sessions (pi's and omp's share a
+          // folder layout) says whose each one is.
+          const who = mixed ? `${PROVIDER_NAME[s.provider] ?? s.provider} · ` : '';
+          meta.innerHTML = badge + escapeHtml(`${who}${relTime(s.lastModified)} · ${fmtSize(s.size)} · ${s.uuid.slice(0, 8)}${project}`);
           row.append(title, meta);
           row.addEventListener('click', () => {
             closeSessionPicker();
