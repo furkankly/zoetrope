@@ -231,6 +231,9 @@ pub(crate) fn compute_scrubber_tally(
     let mut counts = vec![0u64; width];
     let mut spawn_at = vec![false; width];
     let mut fail_at = vec![false; width];
+    // An agent is born once, at the first record that names it; a later
+    // one (a spawner's result naming the agent it ran) is not a second birth.
+    let mut born = std::collections::BTreeSet::new();
     for c in 0..width {
         let (a, b) = (col_idx(c), if c + 1 < width { col_idx(c + 1) } else { len });
         for f in items[a..b].iter().flat_map(|it| it.facts.iter()) {
@@ -251,7 +254,7 @@ pub(crate) fn compute_scrubber_tally(
                 // starts to exist. The root is not spawned: it exists before
                 // its first line, which merely names it.
                 FactKind::Agent { kind, .. } if *kind != crate::fact::AgentKind::Main => {
-                    spawn_at[c] = true
+                    spawn_at[c] |= born.insert(f.agent.as_deref());
                 }
                 _ => {}
             }
