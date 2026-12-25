@@ -1,0 +1,32 @@
+{
+ "agent": "codex",
+ "summary": "one thread rewound twice, through the app server's thread/revert (Esc-Esc in the TUI)",
+ "guards": {
+  "continuations": "each rewind continues in rollout-<ts>-<thread>_<rollout>.jsonl, read as more of the root's own transcript",
+  "tui shows": "the turns after each rewind (delta, foxtrot) and the turn a rewind abandoned (bravo), all on one agent",
+  "pending": "no call is left open across a rewind"
+ },
+ "seed": {
+  "alpha.txt": "1\n",
+  "bravo.txt": "1\n2\n",
+  "delta.txt": "1\n2\n3\n",
+  "foxtrot.txt": "1\n2\n3\n4\n"
+ },
+ "turns": [
+  {"say": "ALPHA. Run `wc -l alpha.txt` as a shell command, then reply with one short sentence. Do not edit any files."},
+  {"say": "BRAVO. Run `wc -l bravo.txt` as a shell command, then reply with one short sentence."},
+  {"say": "CHARLIE. Reply with exactly the word CHARLIE, nothing else."},
+  {"revert_before": 1},
+  {"say": "DELTA. Run `wc -l delta.txt` as a shell command, then reply with one short sentence."},
+  {"say": "ECHO. Reply with exactly the word ECHO, nothing else."},
+  {"revert_before": 4},
+  {"say": "FOXTROT. Run `wc -l foxtrot.txt` as a shell command, then reply with one short sentence."}
+ ],
+ "timeout_s": 600,
+ "expect": {
+  "subagents": 0,
+  "pending_max": 0,
+  "tools_min": 8,
+  "tui_texts": ["bravo.txt", "delta.txt", "foxtrot.txt"]
+ }
+}

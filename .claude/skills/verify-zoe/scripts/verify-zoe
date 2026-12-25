@@ -168,6 +168,8 @@ def fill(text, workdir):
 
 
 def run_agent(sc, workdir, out_dir, env):
+    if "turns" in sc:
+        return run_turns(sc, workdir, out_dir, env)
     started = time.time()
     if sc["agent"] == "claude":
         cmd = ["claude", "-p", sc["prompt"], "--output-format", "json",
@@ -192,6 +194,104 @@ def run_agent(sc, workdir, out_dir, env):
     with open(os.path.join(out_dir, "agent.stderr"), "w") as f:
         f.write(proc.stderr)
     return proc, time.time() - started
+
+
+def run_turns(sc, workdir, out_dir, env):
+    """Drive one Codex thread through `codex app-server`, a step at a time:
+    `{"say": text}` starts a turn and waits for it to finish, and
+    `{"revert_before": n}` rewinds the thread to before the n-th turn said
+    (0-based), as Esc-Esc in the TUI does. `codex exec` cannot rewind. The
+    JSON-RPC exchange is kept as agent.stdout, after a `thread.started` line
+    in `codex exec`'s shape, so the session is found the same way."""
+    started = time.time()
+    deadline = started + sc.get("timeout_s", 900)
+    cmd = ["codex", "app-server"]
+    with open(os.path.join(out_dir, "command.json"), "w") as f:
+        json.dump({"argv": cmd, "cwd": workdir, "turns": sc["turns"]}, f, indent=1)
+    log, err = [], open(os.path.join(out_dir, "agent.stderr"), "w")
+    p = subprocess.Popen(cmd, cwd=workdir, env=env, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=err, text=True)
+    # A reader thread, so a silent server cannot hang the run past its deadline.
+    inbox = []
+    ready = threading.Condition()
+
+    def reader():
+        for line in p.stdout:
+            with ready:
+                inbox.append(line)
+                ready.notify()
+        with ready:
+            inbox.append(None)
+            ready.notify()
+
+    threading.Thread(target=reader, daemon=True).start()
+    ids = iter(range(1, 1_000_000))
+
+    def send(msg):
+        log.append(json.dumps({"sent": msg}))
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+
+    def until(pred):
+        while True:
+            with ready:
+                while not inbox:
+                    left = deadline - time.time()
+                    if left <= 0 or not ready.wait(left):
+                        raise TimeoutError
+                line = inbox.pop(0)
+            if line is None:
+                raise EOFError
+            msg = json.loads(line)
+            log.append(json.dumps({"got": msg}))
+            if "method" in msg and "id" in msg:
+                # A request from the server (an approval): refuse it.
+                send({"id": msg["id"], "error": {"code": -32601, "message": "refused by verify-zoe"}})
+            elif pred(msg):
+                return msg
+
+    def call(method, params):
+        i = next(ids)
+        send({"id": i, "method": method, "params": params})
+        reply = until(lambda m: m.get("id") == i)
+        if "result" not in reply:
+            raise RuntimeError(f"{method}: {reply.get('error')}")
+        return reply["result"]
+
+    head, code = [], 0
+    try:
+        call("initialize", {"clientInfo": {"name": "verify-zoe", "title": None, "version": "0"},
+                            "capabilities": {"experimentalApi": True}})
+        send({"method": "initialized"})
+        thread = call("thread/start", {"cwd": workdir, "approvalPolicy": "never",
+                                       "sandbox": "read-only"})["thread"]["id"]
+        head.append(json.dumps({"type": "thread.started", "thread_id": thread}))
+        turns = []
+        for step in sc["turns"]:
+            if "say" in step:
+                turn = call("turn/start", {"threadId": thread, "input": [
+                    {"type": "text", "text": step["say"], "text_elements": []}]})["turn"]["id"]
+                until(lambda m: m.get("method") == "turn/completed"
+                      and m["params"].get("turn", {}).get("id") == turn)
+                turns.append(turn)
+            else:
+                call("thread/revert", {"threadId": thread,
+                                       "beforeTurnId": turns[step["revert_before"]]})
+    except (TimeoutError, EOFError, RuntimeError, KeyError, IndexError) as e:
+        code = "timeout" if isinstance(e, TimeoutError) else 1
+        err.write(f"verify-zoe: {type(e).__name__}: {e}\n")
+    finally:
+        p.stdin.close()
+        p.terminate()
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        err.close()
+    out = "\n".join(head + log) + "\n"
+    with open(os.path.join(out_dir, "agent.stdout"), "w") as f:
+        f.write(out)
+    return subprocess.CompletedProcess(cmd, code, out, ""), time.time() - started
 
 
 def session_id_of(sc, stdout):
