@@ -108,6 +108,9 @@ jobs:
       - name: Install Vercel CLI
         run: npm install -g vercel
 
+      # dist/vercel.json, from web/public, goes up with the pages: one URL per
+      # page (the trailing slash) and a year's cache for the hashed /_astro/
+      # files.
       - name: Deploy to Vercel
         run: vercel deploy --prod dist --token=${{ secrets.VERCEL_TOKEN }}
         env:
