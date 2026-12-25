@@ -20,14 +20,23 @@ import { REPO_URL, SITE_TITLE, SITE_TAGLINE } from './src/consts.ts';
 //
 // The shared head components count too: Seo/Schema/Analytics inline into every
 // page's HTML, so editing one really does change what the crawler fetches.
+//
+// The landing and the app are components (src/components) built once per
+// language, their words in src/i18n; a docs page's translation is its own file.
 const SHARED = ['src/components'];
+const PAGE = (table) => [`src/i18n/${table}.ts`, 'src/i18n/site.ts', ...SHARED];
 
 const SOURCES = {
-  '/': ['src/pages/index.astro', ...SHARED],
-  '/app/': ['src/pages/app.astro', ...SHARED],
-  '/guides/install/': ['src/content/docs/guides/install.md', ...SHARED],
-  '/guides/usage/': ['src/content/docs/guides/usage.md', ...SHARED],
-  '/guides/design/': ['src/content/docs/guides/design.md', ...SHARED],
+  '/': PAGE('landing'),
+  '/zh-cn/': PAGE('landing'),
+  '/app/': [...PAGE('app'), 'src/i18n/runtime.js'],
+  '/zh-cn/app/': [...PAGE('app'), 'src/i18n/runtime.js'],
+  ...Object.fromEntries(
+    ['install', 'usage', 'design'].flatMap((page) => [
+      [`/guides/${page}/`, [`src/content/docs/guides/${page}.md`, ...SHARED]],
+      [`/zh-cn/guides/${page}/`, [`src/content/docs/zh-cn/guides/${page}.md`, ...SHARED]],
+    ]),
+  ),
 };
 
 // A shallow clone (actions/checkout's default fetch-depth: 1) has one commit,
@@ -75,7 +84,7 @@ export default defineConfig({
   // the display voice (wordmark, headlines) and JetBrains Mono for UI/body and
   // the ASCII flow-graph on the landing (chosen for its solid box-drawing +
   // block-glyph coverage so `╭─┤├╮ ● ◌ ✓ ▓ █` render aligned). Exposed as CSS
-  // variables the bespoke landing (`src/pages/index.astro`) and the brand CSS use.
+  // variables the bespoke landing (`src/components/Landing.astro`) and the brand CSS use.
   fonts: [
     {
       provider: fontProviders.google(),
@@ -99,8 +108,9 @@ export default defineConfig({
     // copy of this integration only when one is not already present (see the
     // `allIntegrations.find` guard in its index.ts), so this replaces it rather
     // than racing it — which also means the i18n config Starlight would have
-    // passed is this site's to set, and a single-locale site has none.
+    // passed is this site's to set: each URL lists its other languages.
     sitemap({
+      i18n: { defaultLocale: 'en', locales: { en: 'en', 'zh-cn': 'zh-CN' } },
       serialize(item) {
         const { pathname } = new URL(item.url);
         const mod = lastmod(pathname);
@@ -111,6 +121,15 @@ export default defineConfig({
     starlight({
       title: SITE_TITLE,
       description: SITE_TAGLINE,
+      // English at the root, Chinese under /zh-cn/. Starlight hands these to
+      // Astro's i18n routing too, so the hand-built pages (the landing, /app)
+      // read their language from `Astro.currentLocale`. The keys must match
+      // the prefixes in src/i18n/site.ts. A docs page without a translation
+      // falls back to English with a notice.
+      locales: {
+        root: { label: 'English', lang: 'en' },
+        'zh-cn': { label: '简体中文', lang: 'zh-CN' },
+      },
       // src/assets/zoetrope.svg is a detailed flow-graph illustration — great
       // large in the hero, muddy as a tiny header glyph, which is why the header
       // went without a logo for a long time. src/assets/icon.svg is the other
@@ -131,21 +150,27 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
+          translations: { 'zh-CN': '从这里开始' },
           items: [
-            { label: 'What is zoetrope?', link: '/' },
-            { label: 'Install', link: '/guides/install/' },
-            { label: 'Usage & keys', link: '/guides/usage/' },
+            { label: 'What is zoetrope?', translations: { 'zh-CN': 'zoetrope 是什么？' }, link: '/' },
+            { label: 'Install', translations: { 'zh-CN': '安装' }, link: '/guides/install/' },
+            { label: 'Usage & keys', translations: { 'zh-CN': '用法与按键' }, link: '/guides/usage/' },
           ],
         },
         {
           label: 'Concepts',
-          items: [{ label: 'Design & architecture', link: '/guides/design/' }],
+          translations: { 'zh-CN': '概念' },
+          items: [
+            { label: 'Design & architecture', translations: { 'zh-CN': '设计与架构' }, link: '/guides/design/' },
+          ],
         },
         {
           label: 'Try it',
+          translations: { 'zh-CN': '试一试' },
           items: [
             {
               label: 'Open the browser app ↗',
+              translations: { 'zh-CN': '打开浏览器应用 ↗' },
               link: '/app',
               attrs: { target: '_self' },
               badge: { text: 'wasm', variant: 'tip' },

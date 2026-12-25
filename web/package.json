@@ -11,6 +11,7 @@
     "build": "npm run build:wasm && astro build",
     "build:site": "astro build",
     "preview": "astro preview",
+    "test": "node --test 'src/i18n/*.test.ts'",
     "astro": "astro",
     "og": "node scripts/og.mjs"
   },

@@ -160,3 +160,11 @@ code, kbd, pre, .sl-markdown-content code {
   border-radius: 8px;
   background: var(--zoetrope-ink);
 }
+
+/* The language picker. Starlight gives it a fixed 7em, which leaves 简体中文
+ * exactly as wide as the room after the icon and caret, and a rounding pixel
+ * cuts it to "简体中…". A little more keeps both names whole. Unlayered, so it
+ * wins over Starlight's layered rule. */
+starlight-lang-select select {
+  width: calc(8em + var(--sl-inline-padding) * 2);
+}

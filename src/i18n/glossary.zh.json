@@ -1,0 +1,21 @@
+[
+  { "en": "agent", "zh": "agent", "avoid": ["代理", "智能体"], "note": "kept: what Claude Code and Codex call it, and how Chinese developers say it" },
+  { "en": "subagent", "zh": "子 agent", "avoid": ["子代理", "子智能体"] },
+  { "en": "live", "zh": "实时", "avoid": ["直播"], "unless": ["live in"], "note": "not 直播, which means broadcasting; \"live in\" is the verb, not this" },
+  { "en": "session", "zh": "会话" },
+  { "en": "prompt", "zh": "提示词" },
+  { "en": "tool", "zh": "工具" },
+  { "en": "tool call", "zh": "工具调用" },
+  { "en": "tok", "zh": "token", "avoid": ["令牌"], "note": "English's short form; Chinese developer writing keeps token" },
+  { "en": "token", "zh": "token", "avoid": ["令牌"] },
+  { "en": "replay", "zh": "回放", "avoid": ["重放"] },
+  { "en": "timeline", "zh": "时间线", "avoid": ["时间轴"] },
+  { "en": "overview", "zh": "总览", "avoid": ["概览"] },
+  { "en": "follow", "zh": "跟随" },
+  { "en": "idle", "zh": "空闲" },
+  { "en": "running", "zh": "运行中" },
+  { "en": "done", "zh": "已完成" },
+  { "en": "failed", "zh": "失败" },
+  { "en": "pause", "zh": "暂停" },
+  { "en": "history", "zh": "回看", "note": "a past moment of the session" }
+]

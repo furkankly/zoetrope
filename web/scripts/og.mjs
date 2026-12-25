@@ -30,7 +30,7 @@ const REPO = join(HERE, "..", "..");
 const W = 1200;
 const H = 630;
 
-// The app's own palette (the :root block in web/src/pages/app.astro) so the
+// The app's own palette (the :root block in web/src/components/AppPage.astro) so the
 // card and the page it links to look like one thing.
 const INK = "#121212";
 const LINE = "#2a2a2a";
