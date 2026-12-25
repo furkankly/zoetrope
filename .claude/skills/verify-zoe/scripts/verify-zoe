@@ -42,6 +42,12 @@ PI_AGENT = os.path.expanduser(os.environ.get("PI_CODING_AGENT_DIR") or os.path.j
 PI_SESSIONS = os.path.expanduser(os.environ.get("PI_CODING_AGENT_SESSION_DIR")
                                  or os.path.join(PI_AGENT, "sessions"))
 STORES = {"claude": CLAUDE_PROJECTS, "codex": CODEX_SESSIONS, "pi": PI_SESSIONS}
+# omp (oh-my-pi) writes pi's format; zoe reads it as the pi provider.
+PROVIDER_OF = {"omp": "pi"}
+
+
+def provider_of(agent):
+    return PROVIDER_OF.get(agent, agent)
 SCRATCH_MARK = "zoe-verify-"
 # Run ids and scenario names become path components and tmux socket names.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -87,6 +93,47 @@ def make_pi_agent(agent_dir, packages):
         if r.returncode != 0:
             sys.exit(f"verify-zoe: pi install {pkg} failed:\n{r.stdout}{r.stderr}")
     return "\n".join(log)
+
+
+def omp_home(run_id, scenario):
+    """The home directory an omp capture runs with, beside its scratch project:
+    omp keeps its sessions, settings and caches in `~/.omp`, and the user's is
+    never touched."""
+    return scratch_dir(run_id, scenario) + ".omp-home"
+
+
+def make_omp_home(home, config):
+    """An omp home, with the scenario's settings as an overlay file, and the
+    environment that logs omp in: the access token of the user's pi login, in
+    `ANTHROPIC_OAUTH_TOKEN` for this run only. omp keeps it nowhere. Returns
+    (env additions, the overlay's path or None, the model flags)."""
+    os.makedirs(home, exist_ok=True)
+    add = {"HOME": home}
+    try:
+        with open(os.path.join(PI_AGENT, "auth.json")) as f:
+            login = json.load(f).get("anthropic") or {}
+        if login.get("type") == "oauth" and login.get("access"):
+            if (login.get("expires") or 0) / 1000 < time.time() + 900:
+                sys.exit("verify-zoe: the pi login's access token expires within 15 minutes; "
+                         "run pi once to refresh it")
+            add["ANTHROPIC_OAUTH_TOKEN"] = login["access"]
+    except (OSError, ValueError):
+        pass
+    overlay = None
+    if config:
+        # YAML is a superset of JSON: the overlay is written as JSON.
+        overlay = os.path.join(home, "overlay.yml")
+        with open(overlay, "w") as f:
+            json.dump(config, f, indent=1)
+    model = []
+    try:
+        with open(os.path.join(PI_AGENT, "settings.json")) as f:
+            mine = json.load(f)
+        if mine.get("defaultProvider") and mine.get("defaultModel"):
+            model = ["--model", f"{mine['defaultProvider']}/{mine['defaultModel']}"]
+    except (OSError, ValueError):
+        pass
+    return add, overlay, model
 
 
 def path_forms(path):
@@ -184,6 +231,8 @@ def cmd_doctor(_args):
                       ("pi", ["pi", "--version"]), ("tmux", ["tmux", "-V"])):
         v = version(cmd)
         line(v is not None, name, v or "not on PATH")
+    v = version(["omp", "--version"])
+    line(True, "omp", v or "not on PATH: only the omp scenarios need it")
     for agent, path in STORES.items():
         line(os.path.isdir(path), f"{agent} store", path)
     stripped = sorted(k for k in os.environ if k.startswith(("CLAUDE", "REX_"))
@@ -218,6 +267,9 @@ def run_agent(sc, workdir, out_dir, env):
     elif sc["agent"] == "pi":
         # `--mode json` prints the session header first: the session id.
         cmd = ["pi", "-p", "--mode", "json", *sc.get("pi_args", []), sc["prompt"]]
+    elif sc["agent"] == "omp":
+        cmd = ["omp", "-p", "--mode", "json", "--no-title", *sc.get("_omp_flags", []),
+               *sc.get("omp_args", []), sc["prompt"]]
     else:
         cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "read-only"]
         for arg in sc.get("codex_config", []):
@@ -351,7 +403,7 @@ def session_id_of(sc, stdout):
             ev = json.loads(line)
         except ValueError:
             continue
-        if sc["agent"] == "pi" and ev.get("type") == "session":
+        if sc["agent"] in ("pi", "omp") and ev.get("type") == "session":
             return ev.get("id")
         if ev.get("type") == "thread.started":
             return ev.get("thread_id")
@@ -382,10 +434,13 @@ def first_meta(path):
 
 
 def pi_header(path):
-    """A pi session file's header, its first line, or {}."""
+    """A pi session file's header, its first line, or {}. omp writes a title
+    line before it."""
     try:
         with open(path, encoding="utf-8") as f:
             h = json.loads(f.readline())
+            if isinstance(h, dict) and h.get("type") == "title":
+                h = json.loads(f.readline())
         return h if isinstance(h, dict) and h.get("type") == "session" else {}
     except (OSError, ValueError):
         return {}
@@ -408,7 +463,7 @@ def locate(sc, sid, since, store):
         if os.path.isdir(side):
             files.append(side)
         return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
-    if sc["agent"] == "pi":
+    if sc["agent"] in ("pi", "omp"):
         # The root sits in pi's folder for the working directory (or straight
         # in a --session-dir); whatever the session's agents wrote is in the
         # folder named after it.
@@ -447,10 +502,12 @@ def copy_into(files, base, dest):
 def start_follow(run_id, workdir, out_dir, env):
     sock = f"{SCRATCH_MARK}{run_id}"
     subprocess.run(["tmux", "-L", sock, "kill-session", "-t", "follow"], capture_output=True)
-    # zoe looks where the agent writes: a capture's own pi agent directory too.
+    # zoe looks where the agent writes: a capture's own pi agent directory or
+    # omp home too.
     where = ""
-    if env.get("PI_CODING_AGENT_DIR"):
-        where = f"PI_CODING_AGENT_DIR={shlex.quote(env['PI_CODING_AGENT_DIR'])} "
+    for k in ("PI_CODING_AGENT_DIR", "HOME"):
+        if env.get(k) and env[k] != os.environ.get(k):
+            where += f"{k}={shlex.quote(env[k])} "
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "follow", "-x", "160", "-y",
                     "45", f"{where}{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
     return sock
@@ -487,7 +544,7 @@ def cmd_capture(args):
         with open(mpath, "w") as f:
             json.dump(manifest, f, indent=1)
 
-    store = STORES[sc["agent"]]
+    store = STORES.get(sc["agent"])
     env = clean_env()
     if sc.get("pi_packages"):
         agent_dir = pi_agent_dir(run_id, args.scenario)
@@ -497,12 +554,19 @@ def cmd_capture(args):
         env.pop("PI_CODING_AGENT_SESSION_DIR", None)
         store = os.path.join(agent_dir, "sessions")
         manifest["pi_agent_dir"] = agent_dir
+    if sc["agent"] == "omp":
+        home = omp_home(run_id, args.scenario)
+        add, overlay, model = make_omp_home(home, sc.get("omp_config"))
+        env.update(add)
+        sc["_omp_flags"] = model + (["--config", overlay] if overlay else [])
+        store = os.path.join(home, ".omp", "agent", "sessions")
+        manifest["omp_home"] = home
     manifest["store"] = store
     save()
     sock = None
     if args.follow:
         if sc["agent"] == "codex":
-            sys.exit("verify-zoe: --follow is for Claude Code and pi scenarios (zoe <dir> follows their project)")
+            sys.exit("verify-zoe: --follow is for Claude Code, pi and omp scenarios (zoe <dir> follows their project)")
         sock = start_follow(run_id, workdir, out_dir, env)
         manifest["tmux_socket"] = sock
         save()
@@ -710,12 +774,14 @@ def local_timezone():
 
 
 def fixture_name(m, scenario):
-    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex, `1.11.0-tools` for pi."""
+    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex, `1.11.0-tools` for pi,
+    `omp-19.8.14-agents` for omp."""
     ver = re.search(r"\d+\.\d+\.\d+", m.get("agent_version") or "")
     if not ver:
         sys.exit(f"verify-zoe: no version in {m.get('agent_version')!r}; pass --name")
     rest = scenario.split("-", 1)[1] if "-" in scenario else scenario
-    return (f"cli-{ver.group(0)}" if m["agent"] == "codex" else ver.group(0)) + "-" + rest
+    prefix = {"codex": "cli-", "omp": "omp-"}.get(m["agent"], "")
+    return prefix + ver.group(0) + "-" + rest
 
 
 def fixture_files(m, transcript):
@@ -729,7 +795,7 @@ def fixture_files(m, transcript):
                 if f.startswith("rollout-") and f.endswith(".jsonl"):
                     out.append((src, rel))
                 continue
-            if m["agent"] == "pi":
+            if m["agent"] in ("pi", "omp"):
                 # Kept as a --session-dir holds it: the root, and the folder
                 # named after it, without the folder for the scratch path.
                 if f.endswith(".jsonl") and pi_header(src):
@@ -758,6 +824,14 @@ def anonymizer(m, scenario):
     for text in instructions:
         pairs += [(json_escaped(text), removed), (text, removed)]
     paths = []
+    if m.get("omp_home"):
+        # omp's home is the demo's home, and its folder for the scratch
+        # project the one it would name the demo project's: an agent's header
+        # records its spawner's file by that path.
+        for h in path_forms(m["omp_home"]):
+            paths.append((h, "/Users/demo"))
+        if m.get("store_dir"):
+            paths.append((os.path.basename(m["store_dir"]), f"-work-{scenario}"))
     # The /private form first: the short form is inside it.
     for wd in ("/private" + m["workdir"], m["workdir"]):
         paths += [(wd, work), (dashed(wd), dashed(work)),
@@ -924,6 +998,19 @@ def cut_pi(r):
         for k in ("sections", "toolsAdded", "toolsRemoved"):
             msg.pop(k, None)
         return True
+    # omp keeps the same in a `committed-head` record and in each agent's
+    # `session_init`, beside the task and the spawning call zoe reads there.
+    data = r.get("data")
+    if r.get("customType") == "committed-head" and isinstance(data, dict):
+        r["data"] = {"systemPrompt": ["(the system prompt, removed)"]}
+        return True
+    if r.get("type") == "session_init":
+        changed = False
+        for k in ("systemPrompt", "tools", "mountedTools"):
+            if k in r:
+                r[k] = ["(removed)"] if k == "systemPrompt" else []
+                changed = True
+        return changed
     return False
 
 
@@ -958,13 +1045,13 @@ def changed_goldens(provider):
 def cmd_promote(args):
     sc = load_scenario(args.scenario)
     m0 = manifest_of(args.run_dir, args.scenario)
-    if changed_goldens(m0["agent"]):
-        sys.exit(f"verify-zoe: golden files under assets/{m0['agent']}/ have uncommitted "
+    if changed_goldens(provider_of(m0["agent"])):
+        sys.exit(f"verify-zoe: golden files under assets/{provider_of(m0['agent'])}/ have uncommitted "
                  "changes; commit or restore them first, so promote can tell what it changed")
     m = manifest_of(args.run_dir, args.scenario)
     transcript = os.path.join(args.run_dir, args.scenario, "transcript")
     name = args.name or fixture_name(m, args.scenario)
-    provider = m["agent"]
+    provider = provider_of(m["agent"])
     dest = os.path.join(ROOT, "assets", provider, name)
     if os.path.exists(dest):
         sys.exit(f"verify-zoe: {dest} exists. Fixtures are frozen: promote under another --name.")
@@ -1128,6 +1215,12 @@ def cmd_cleanup(args):
                 if first_meta(p).get("cwd") in forms:
                     os.remove(p)
                     removed.append(p)
+        elif m.get("agent") == "omp":
+            # A capture's own omp home, sessions and all.
+            home = omp_home(run_id, scenario)
+            if os.path.isdir(home):
+                shutil.rmtree(home)
+                removed.append(home)
         elif m.get("agent") == "pi":
             # A capture's own agent directory, sessions and all.
             agent_dir = pi_agent_dir(run_id, scenario)
