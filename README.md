@@ -137,6 +137,13 @@ Separate the folders with `:` (`;` on Windows), as in `PATH`. If an id matches
 sessions in two folders, zoe lists both paths so you can open the one you want
 with `zoe <file>`. `zoe inspect` prints the file it read.
 
+### Language
+
+zoe speaks English and Simplified Chinese, and starts in your system's language: the
+first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set. `ZOE_LANG=zh` (or `en`)
+picks one for zoe alone, and `L` switches while it runs. The commands, `zoe inspect`
+and these docs stay in English.
+
 The same engine also runs [in the browser](https://zoetrope.furkankly.dev/app),
 compiled to WebAssembly via [ratzilla](https://github.com/ratatui/ratzilla). Open a
 session from disk, or drop a transcript on the page. It stays local there too.
@@ -200,6 +207,7 @@ bar to seek · `?` for everything else.
 | `j` / `k` / `PgUp` / `PgDn` | scroll the detail panel |
 | `i` | session info overlay |
 | `?` | help overlay |
+| `L` | next language (English, 简体中文) |
 | `esc` | close an overlay / clear the selection |
 | `q` / `ctrl-c` | quit |
 

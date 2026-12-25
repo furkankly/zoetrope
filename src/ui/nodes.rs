@@ -47,8 +47,11 @@ pub struct AgentNode {
     /// Interactive agents (main, forks) word `Running` as "active": we know
     /// there are recent entries, not that a task is executing.
     pub interactive: bool,
+    /// The language the card's words are in.
+    pub locale: Locale,
 }
 
+use crate::i18n::Locale;
 use crate::ui::truncate;
 
 /// Compact human token count, e.g. `1.2k`, `34`, `2.0M`.
@@ -75,7 +78,8 @@ impl NodeContent for AgentNode {
         // Single-source vocabulary + presence colors (cards/panel/inspect
         // share them; only the pulse override below is card-specific).
         let glyph_color = crate::ui::status_color(self.status, &palette);
-        let status_text = crate::state::session::status_word(self.status, self.interactive);
+        let strs = self.locale.strs();
+        let status_text = strs.status_word(self.status, self.interactive);
 
         // Cell level (semantic zoom): too small for any text — a bordered card
         // carries no information here, so paint a solid status-colored block.
@@ -153,7 +157,7 @@ impl NodeContent for AgentNode {
                 inner_w.saturating_sub(unicode_width::UnicodeWidthStr::width(prefix.as_str()));
             format!("{prefix}{}", truncate(last, budget))
         } else {
-            format!("⚒ {} tools", self.tool_count)
+            format!("⚒ {}", (strs.card_tools)(self.tool_count))
         };
         lines.push(Line::from(Span::styled(
             tools_text,
@@ -165,7 +169,10 @@ impl NodeContent for AgentNode {
         let footer = if self.output_tokens > 0 {
             Line::from(vec![
                 Span::styled(status_text, bg_style.fg(glyph_color)),
-                Span::styled(format!("  {tokens} tok"), bg_style.fg(palette.muted)),
+                Span::styled(
+                    format!("  {tokens} {}", strs.tok),
+                    bg_style.fg(palette.muted),
+                ),
             ])
         } else {
             Line::from(Span::styled(status_text, bg_style.fg(glyph_color)))
@@ -245,6 +252,7 @@ mod tests {
             last_tool: Some("Bash".into()),
             output_tokens: 1200,
             interactive: false,
+            locale: Default::default(),
         };
         let ctx = NodeRenderContext {
             id: "main",

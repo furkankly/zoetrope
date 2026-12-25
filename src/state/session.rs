@@ -78,7 +78,24 @@ pub struct SessionModel {
 pub struct LogEvent {
     pub ts: DateTime<Utc>,
     pub kind: LogKind,
-    pub text: String,
+    pub text: LogText,
+}
+
+/// What a [`LogEvent`] says: the session's own words when it has some, else
+/// what happened, for the UI to put in words in its language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogText {
+    /// The session's words: a prompt excerpt, a spawn's description or summary.
+    Said(String),
+    /// A subagent the session gave neither a description nor a type.
+    Subagent,
+    /// A spawn call with no summary, by its tool's name.
+    Spawned(String),
+    /// A failed tool call, by its tool's name, with its summary if it has one.
+    Failed {
+        tool: String,
+        summary: Option<String>,
+    },
 }
 
 /// Which marker a [`LogEvent`] is — selects the caption's icon and colour.
@@ -133,15 +150,13 @@ impl AgentStatus {
 /// for the wording rule (cards, panel, inspect) — interactive agents say
 /// "active" (we know of recent entries, not that a task executes), spawned say
 /// "running". A free fn so `AgentNode` (no `AgentInfo`) shares it too.
+///
+/// In English, for `zoe inspect`; the UI asks its language's table, which
+/// follows the same rule.
 pub fn status_word(status: AgentStatus, interactive: bool) -> &'static str {
-    match status {
-        AgentStatus::Running if interactive => "active",
-        AgentStatus::Running => "running",
-        AgentStatus::Idle => "idle",
-        AgentStatus::Done => "done",
-        AgentStatus::Failed => "failed",
-        AgentStatus::Stopped => "stopped",
-    }
+    crate::i18n::Locale::En
+        .strs()
+        .status_word(status, interactive)
 }
 
 /// State of a single tool call, paired from `tool_use` + later `tool_result`.
@@ -863,7 +878,7 @@ impl SessionModel {
     ) -> Option<LogEvent> {
         let cursor = cursor?;
         let mut best: Option<LogEvent> = None;
-        let mut consider = |ts: Option<DateTime<Utc>>, kind: LogKind, text: String| {
+        let mut consider = |ts: Option<DateTime<Utc>>, kind: LogKind, text: LogText| {
             if let Some(ts) = ts
                 && ts <= cursor
                 && best.as_ref().is_none_or(|b| ts > b.ts)
@@ -872,7 +887,7 @@ impl SessionModel {
             }
         };
         for p in &self.prompts {
-            consider(p.ts, LogKind::Prompt, p.excerpt.clone());
+            consider(p.ts, LogKind::Prompt, LogText::Said(p.excerpt.clone()));
         }
         for agent in self.agents.values() {
             // A subagent's spawn = its birth: mark it when the agent starts to
@@ -882,7 +897,7 @@ impl SessionModel {
                     .description
                     .clone()
                     .or_else(|| agent.agent_type.clone())
-                    .unwrap_or_else(|| "subagent".to_string());
+                    .map_or(LogText::Subagent, LogText::Said);
                 consider(agent.first_ts, LogKind::Spawn, text);
             }
             for tc in &agent.tool_calls {
@@ -890,16 +905,16 @@ impl SessionModel {
                     // Fallback: a spawn whose subagent isn't loaded (no meta) is
                     // marked at the call — matching the strip's tool_use fallback.
                     if !born_calls.contains(&tc.id) {
-                        let text = tc
-                            .summary
-                            .clone()
-                            .unwrap_or_else(|| format!("spawned {}", tc.name));
+                        let text = match &tc.summary {
+                            Some(s) => LogText::Said(s.clone()),
+                            None => LogText::Spawned(tc.name.clone()),
+                        };
                         consider(tc.ts, LogKind::Spawn, text);
                     }
                 } else if tc.state == ToolState::Err {
-                    let text = match &tc.summary {
-                        Some(s) => format!("{} failed · {s}", tc.name),
-                        None => format!("{} failed", tc.name),
+                    let text = LogText::Failed {
+                        tool: tc.name.clone(),
+                        summary: tc.summary.clone(),
                     };
                     // A failure "happens" when the error result returns (`end_ts`),
                     // not when the tool started — this is also where the scrubber's
@@ -1055,17 +1070,23 @@ mod tests {
         // skipped, so at 10:20 the failure is still the latest event.
         let p = at("2026-06-05T10:02:00Z");
         assert_eq!(p.kind, LogKind::Prompt);
-        assert_eq!(p.text, "review the codebase");
+        assert_eq!(p.text, LogText::Said("review the codebase".into()));
         let s = at("2026-06-05T10:07:00Z");
         assert_eq!(s.kind, LogKind::Spawn);
-        assert_eq!(s.text, "hunt bugs");
+        assert_eq!(s.text, LogText::Said("hunt bugs".into()));
         // The failure is timed by its result (`end_ts` = 10:12), not its start
         // (10:10): at 10:11 it hasn't happened yet, so the spawn still stands.
         let mid = at("2026-06-05T10:11:00Z");
         assert_eq!(mid.kind, LogKind::Spawn);
         let f = at("2026-06-05T10:13:00Z");
         assert_eq!(f.kind, LogKind::Failure);
-        assert_eq!(f.text, "Bash failed · cargo test");
+        assert_eq!(
+            f.text,
+            LogText::Failed {
+                tool: "Bash".into(),
+                summary: Some("cargo test".into())
+            }
+        );
         assert_eq!(f.ts, ts("2026-06-05T10:12:00Z"));
     }
 
@@ -1105,7 +1126,7 @@ mod tests {
             .latest_event_at(Some(ts("2026-06-05T10:03:00Z")), &metas)
             .expect("a spawn");
         assert_eq!(e.kind, LogKind::Spawn);
-        assert_eq!(e.text, "hunt bugs");
+        assert_eq!(e.text, LogText::Said("hunt bugs".into()));
         assert_eq!(e.ts, ts("2026-06-05T10:02:00Z"));
     }
 

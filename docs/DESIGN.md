@@ -93,6 +93,7 @@ src/
 ├── handler.rs     # input routing: app-level keys → App, the rest → the flow; scrubber clicks; process_flow_events
 ├── autopilot.rs   # native-only: the scripted pointer/keystroke pilot behind ZOETROPE_DEMO=1 (see DEMO-ASSETS.md)
 ├── fact.rs        # the provider boundary: Fact + FactKind, the vocabulary every provider speaks and the model folds
+├── i18n/          # the UI's words: Locale (from ZOE_LANG / LC_ALL / LC_MESSAGES / LANG, `L` cycles) and one typed Strs table per language
 ├── provider/
 │   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream enum, open / sweep / assemble (DISCOVERY.md)
 │   ├── harness.rs # (test) the conformance check: fold a fixture in shuffled orders and diff the result against its goldens

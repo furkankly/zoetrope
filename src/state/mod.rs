@@ -22,6 +22,7 @@ pub use self::timeline::Timeline;
 pub use crate::ui::chips::ChipTray;
 
 use self::session::SessionModel;
+use crate::i18n::Locale;
 use crate::tailer::UiEvent;
 
 /// Whether the app is watching a live session or replaying a finished one.
@@ -213,6 +214,10 @@ pub struct App {
     pub session_info: SessionInfo,
     /// Whether the `i` session-info overlay is shown (`i` toggles, `esc` closes).
     pub show_info: bool,
+    /// The language the UI draws in. English until the caller says otherwise
+    /// ([`Locale::from_env`] natively), so a test never depends on its shell.
+    /// Change it with [`App::set_locale`], which also rewords the cards.
+    pub locale: Locale,
     /// Node id awaiting a center-glide, set on a user selection and consumed by
     /// `draw` AFTER the flow has rendered into the split (narrower) canvas —
     /// `center_on` probes the last-rendered size, so centering at event time
@@ -243,6 +248,7 @@ impl App {
             detail_follow: true,
             chips: ChipTray::default(),
             show_help: false,
+            locale: Locale::default(),
             layout_dirty: false,
             last_error: None,
             should_quit: false,
@@ -782,7 +788,7 @@ impl App {
         // fanned past siblings) and nothing existing moves until the user asks
         // to tidy (`r`, or re-engaging the camera with `o`/`f`). `layout_dirty`
         // tracks that there is un-applied growth for the on-demand path.
-        let structural = graph::sync(&mut self.flow, &self.session, false);
+        let structural = graph::sync(&mut self.flow, &self.session, self.locale, false);
         if structural {
             self.layout_dirty = true;
         }
@@ -801,6 +807,13 @@ impl App {
             Camera::Follow => self.track_activity(),
             Camera::Manual => {}
         }
+    }
+
+    /// Draw in `locale` from now on: the overlays and bars read it every frame,
+    /// the cards are reworded here. Content and layout don't change.
+    pub fn set_locale(&mut self, locale: Locale) {
+        self.locale = locale;
+        graph::sync(&mut self.flow, &self.session, locale, false);
     }
 
     /// Whether `session_id` matches the session currently being watched.
@@ -822,7 +835,7 @@ impl App {
             self.session.recompute_group_status();
             // Status flips never change topology, so this is a content-only sync;
             // layout stays user-driven (no auto-relayout — see `resync`).
-            graph::sync(&mut self.flow, &self.session, false);
+            graph::sync(&mut self.flow, &self.session, self.locale, false);
         }
         if self.camera == Camera::Follow {
             self.track_activity();

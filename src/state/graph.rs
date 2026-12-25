@@ -10,6 +10,7 @@ use rataflow::{Edge, Flow, Handle, HandlePosition, Node, Reconnectable, Sugiyama
 use ratatui::style::Color;
 
 use super::session::{AgentInfo, AgentKind, AgentStatus, SessionModel};
+use crate::i18n::Locale;
 use crate::ui::edges::AgentEdge;
 use crate::ui::nodes::{AgentNode, MAIN_NODE_DIMS, SUB_NODE_DIMS};
 
@@ -42,12 +43,12 @@ pub fn new_flow() -> AgentFlow {
 }
 
 /// Title line for a node: the agent type the provider recorded, else the
-/// generic label for its kind. No provider name appears here; the root
-/// agent's is stated by its provider like any other agent's.
-fn node_title(info: &AgentInfo) -> String {
+/// generic label for its kind, in the UI's language. No provider name appears
+/// here; the root agent's is stated by its provider like any other agent's.
+fn node_title(info: &AgentInfo, locale: Locale) -> &str {
     info.agent_type
-        .clone()
-        .unwrap_or_else(|| info.kind.default_label().to_string())
+        .as_deref()
+        .unwrap_or(locale.strs().kind_label(info.kind))
 }
 
 /// Fixed card dimensions for a node kind.
@@ -61,13 +62,9 @@ fn node_dims(kind: AgentKind) -> (f64, f64) {
 /// Whether a node's content already mirrors the agent — allocation-free
 /// comparison so unchanged agents skip [`build_content`]'s String clones on
 /// every sync (the steady state for almost all agents on almost all ticks).
-fn content_matches(info: &AgentInfo, node: &AgentNode) -> bool {
-    let title_ok = node.title
-        == info
-            .agent_type
-            .as_deref()
-            .unwrap_or(info.kind.default_label());
-    title_ok
+fn content_matches(info: &AgentInfo, node: &AgentNode, locale: Locale) -> bool {
+    node.locale == locale
+        && node.title == node_title(info, locale)
         && node.description.as_deref() == info.description.as_deref()
         && node.status == info.status
         && node.tool_count == info.tool_calls.len()
@@ -77,15 +74,16 @@ fn content_matches(info: &AgentInfo, node: &AgentNode) -> bool {
 }
 
 /// Build the [`AgentNode`] content mirrored from an [`AgentInfo`].
-fn build_content(info: &AgentInfo) -> AgentNode {
+fn build_content(info: &AgentInfo, locale: Locale) -> AgentNode {
     AgentNode {
-        title: node_title(info),
+        title: node_title(info, locale).to_string(),
         description: info.description.clone(),
         status: info.status,
         tool_count: info.tool_calls.len(),
         last_tool: info.last_tool().map(str::to_string),
         output_tokens: info.output_tokens,
         interactive: info.is_interactive(),
+        locale,
     }
 }
 
@@ -106,7 +104,7 @@ const LOCAL_V_GAP: f64 = 5.0;
 /// false — Manual camera: the user owns the view — nothing existing moves;
 /// the caller tracks dirtiness and relayouts when the camera re-engages.
 /// Returns `true` if structure changed.
-pub fn sync(flow: &mut AgentFlow, model: &SessionModel, relayout: bool) -> bool {
+pub fn sync(flow: &mut AgentFlow, model: &SessionModel, locale: Locale, relayout: bool) -> bool {
     let mut structural = false;
 
     // First pass: nodes (must exist before their edges).
@@ -118,8 +116,8 @@ pub fn sync(flow: &mut AgentFlow, model: &SessionModel, relayout: bool) -> bool 
             // Steady state: only rebuild (String clones) when something
             // visible changed — the per-second status tick and per-batch
             // syncs walk every agent, and most are unchanged.
-            if !content_matches(info, existing) {
-                *existing = build_content(info);
+            if !content_matches(info, existing, locale) {
+                *existing = build_content(info, locale);
             }
         } else {
             // Sibling index for local placement — computed only for the rare
@@ -136,7 +134,7 @@ pub fn sync(flow: &mut AgentFlow, model: &SessionModel, relayout: bool) -> bool 
                         .count()
                 })
                 .unwrap_or(0);
-            let content = build_content(info);
+            let content = build_content(info, locale);
             let (w, h) = node_dims(info.kind);
             // Local placement: below the parent, fanned past prior siblings.
             // Overwritten by Sugiyama when `relayout` runs; kept verbatim in
@@ -281,7 +279,7 @@ mod tests {
     fn sync_creates_nodes_and_edge() {
         let model = model_with_subagent();
         let mut flow = new_flow();
-        let structural = sync(&mut flow, &model, true);
+        let structural = sync(&mut flow, &model, Locale::En, true);
         assert!(structural);
         assert!(flow.node_content_mut("main").is_some());
         assert!(flow.node_content_mut("abc123").is_some());
@@ -293,13 +291,13 @@ mod tests {
     fn sync_idempotent() {
         let model = model_with_subagent();
         let mut flow = new_flow();
-        let first = sync(&mut flow, &model, true);
+        let first = sync(&mut flow, &model, Locale::En, true);
         assert!(first);
         let node_count = flow.nodes().count();
         let edge_count = flow.edges().len();
 
         // Applying the same model again adds nothing structural.
-        let second = sync(&mut flow, &model, true);
+        let second = sync(&mut flow, &model, Locale::En, true);
         assert!(!second);
         assert_eq!(flow.nodes().count(), node_count);
         assert_eq!(flow.edges().len(), edge_count);
@@ -309,7 +307,7 @@ mod tests {
     fn sync_preserves_selection() {
         let model = model_with_subagent();
         let mut flow = new_flow();
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
         flow.select_node("abc123");
         assert_eq!(
             flow.selected_nodes().next().map(|n| n.id.clone()),
@@ -321,7 +319,7 @@ mod tests {
         if let Some(a) = model2.agents.get_mut("abc123") {
             a.output_tokens += 100;
         }
-        sync(&mut flow, &model2, true);
+        sync(&mut flow, &model2, Locale::En, true);
         assert_eq!(
             flow.selected_nodes().next().map(|n| n.id.clone()),
             Some("abc123".to_string())
@@ -332,7 +330,7 @@ mod tests {
     fn edge_animation_follows_status() {
         let mut model = model_with_subagent();
         let mut flow = new_flow();
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
         // Running subagent -> animated edge.
         let edge_id = edge_id("abc123");
         let animated = flow
@@ -349,7 +347,7 @@ mod tests {
         if let Some(a) = model.agents.get_mut("abc123") {
             a.status = AgentStatus::Done;
         }
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
         let animated = flow
             .edges()
             .iter()
@@ -365,7 +363,7 @@ mod tests {
 
         let model = model_with_subagent();
         let mut flow = new_flow();
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
 
         for node in flow.nodes() {
             assert!(node.selectable, "nodes stay selectable (detail panel)");
@@ -385,7 +383,7 @@ mod tests {
         let mut model = model_with_subagent();
         let mut flow = new_flow();
         // Initial layout (camera engaged).
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
         let main_pos = flow.node("main").unwrap().position;
         let first_sub = flow.node("abc123").unwrap().position;
 
@@ -397,7 +395,7 @@ mod tests {
             stopped_by_user: None,
         };
         model.apply_meta("def456", None, &meta2);
-        let structural = sync(&mut flow, &model, false);
+        let structural = sync(&mut flow, &model, Locale::En, false);
         assert!(structural);
 
         // Nothing existing moved...
@@ -417,7 +415,7 @@ mod tests {
 
         let model = model_with_subagent();
         let mut flow = new_flow();
-        sync(&mut flow, &model, true);
+        sync(&mut flow, &model, Locale::En, true);
         flow.request_fit_view();
 
         let area = Rect::new(0, 0, 100, 30);

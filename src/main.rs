@@ -312,7 +312,8 @@ async fn run_tui(cli: Cli) -> Result<()> {
         }
     });
 
-    let app = App::new(session_id, mode);
+    let mut app = App::new(session_id, mode);
+    app.locale = zoetrope::i18n::Locale::from_env();
     tui::run(app, tail_tx, ui_rx).await
 }
 

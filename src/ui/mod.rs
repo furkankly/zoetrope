@@ -15,6 +15,7 @@ pub(crate) mod nodes;
 pub(crate) mod panel;
 
 use crate::fact::{FactKind, Outcome};
+use crate::i18n::{Locale, Strs};
 use rataflow::{Background, MiniMap, MiniMapPosition};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -22,7 +23,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Sparkline, SparklineBar};
 
-use crate::state::session::LogKind;
+use crate::state::session::{LogKind, LogText};
 use crate::state::{App, Camera, Mode, Transport};
 
 /// Render the entire UI for one frame.
@@ -97,7 +98,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     render_status_bar(frame, status_area, app);
 
     if app.show_help {
-        render_help(frame, area, &app.flow.theme.palette());
+        render_help(frame, area, &app.flow.theme.palette(), app.locale.strs());
     }
     if app.show_info {
         render_info(frame, area, app);
@@ -127,11 +128,12 @@ fn render_info(frame: &mut Frame, area: Rect, app: &App) {
     let txt = bg.fg(palette.text);
     let dim = bg.fg(palette.subtle);
     let info = &app.session_info;
+    let strs = app.locale.strs();
 
     let value_w = (w as usize).saturating_sub(12);
     let row = |label: &str, value: String, style: Style| {
         Line::from(vec![
-            Span::styled(format!(" {label:<8} "), key),
+            Span::styled(format!(" {} ", pad(label, 8)), key),
             Span::styled(truncate(&value, value_w), style),
         ])
     };
@@ -142,22 +144,22 @@ fn render_info(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = vec![
         Line::from(""),
         row(
-            "title",
+            strs.info_row_title,
             info.title.clone().unwrap_or_else(|| dash.clone()),
             txt,
         ),
     ];
     for (label, value) in &info.fields {
-        lines.push(row(label, value.clone(), txt));
+        lines.push(row(strs.session_label(label), value.clone(), txt));
     }
     if !info.tallies.is_empty() {
         let tally = info
             .tallies
             .iter()
-            .map(|(label, n)| format!("{n} {label}"))
+            .map(|(label, n)| format!("{n} {}", strs.session_label(label)))
             .collect::<Vec<_>>()
             .join(" · ");
-        lines.push(row("count", tally, dim));
+        lines.push(row(strs.info_row_count, tally, dim));
     }
 
     let block = Block::default()
@@ -165,11 +167,15 @@ fn render_info(frame: &mut Frame, area: Rect, app: &App) {
         .border_style(bg.fg(palette.accent))
         .style(bg)
         .title_top(
-            Line::from(" session ")
+            Line::from(format!(" {} ", strs.info_title))
                 .centered()
                 .style(bg.fg(palette.text).add_modifier(Modifier::BOLD)),
         )
-        .title_bottom(Line::from(" i / esc to close ").centered().style(dim));
+        .title_bottom(
+            Line::from(format!(" {} ", strs.info_close))
+                .centered()
+                .style(dim),
+        );
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
@@ -427,24 +433,27 @@ fn render_scrubber(frame: &mut Frame, area: Rect, app: &mut App) {
 
     // --- Info row: date+time (left), transport tag (right). On its own row, so
     // label-width changes never touch the track. ---
+    let strs = app.locale.strs();
     let clock = match app.timeline.cursor {
         Some(c) => c
             .with_timezone(&chrono::Local)
-            .format("%b %d %H:%M:%S")
+            .format(strs.clock_format)
             .to_string(),
         None => "—".to_string(),
     };
-    let (tag, tag_style) = match transport {
+    let (glyph, word, tag_style) = match transport {
         Transport::Live => (
-            "● LIVE",
+            "●",
+            strs.tag_live,
             bg.fg(palette.success).add_modifier(Modifier::BOLD),
         ),
-        Transport::Playing => ("▶ play", bg.fg(palette.accent)),
-        Transport::Paused => ("⏸ paused", bg.fg(palette.accent)),
-        Transport::History => ("⏮ history", bg.fg(palette.subtle)),
-        Transport::Idle => ("■ end", bg.fg(palette.subtle)),
+        Transport::Playing => ("▶", strs.tag_play, bg.fg(palette.accent)),
+        Transport::Paused => ("⏸", strs.tag_paused, bg.fg(palette.accent)),
+        Transport::History => ("⏮", strs.tag_history, bg.fg(palette.subtle)),
+        Transport::Idle => ("■", strs.tag_end, bg.fg(palette.subtle)),
     };
-    let tag_cols = tag.chars().count() as u16;
+    let tag = format!("{glyph} {word}");
+    let tag_cols = cols(&tag) as u16;
     let [clock_area, tag_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(tag_cols + 1)]).areas(info_row);
     frame.render_widget(
@@ -543,6 +552,13 @@ fn render_log_line(frame: &mut Frame, row: Rect, app: &App) {
         .with_timezone(&chrono::Local)
         .format("%H:%M:%S")
         .to_string();
+    let strs = app.locale.strs();
+    let text = match &ev.text {
+        LogText::Said(said) => said.clone(),
+        LogText::Subagent => strs.kind_subagent.to_string(),
+        LogText::Spawned(tool) => (strs.log_spawned)(tool),
+        LogText::Failed { tool, summary } => (strs.log_failed)(tool, summary.as_deref()),
+    };
     let (spawn_glyph, spawn_color) = spawn_mark(app.session.provider());
     let (icon, icon_style) = match ev.kind {
         LogKind::Prompt => ("◆ ", bg.fg(palette.accent).add_modifier(Modifier::BOLD)),
@@ -556,7 +572,7 @@ fn render_log_line(frame: &mut Frame, row: Rect, app: &App) {
         Paragraph::new(Line::from(vec![
             Span::styled(format!("{time} "), bg.fg(palette.subtle)),
             Span::styled(icon, icon_style),
-            Span::styled(truncate(&ev.text, tw), bg.fg(palette.text)),
+            Span::styled(truncate(&text, tw), bg.fg(palette.text)),
         ]))
         .style(bg),
         r,
@@ -564,7 +580,7 @@ fn render_log_line(frame: &mut Frame, row: Rect, app: &App) {
 }
 
 /// Centered help overlay: full key reference + status-glyph legend.
-fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette) {
+fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette, strs: &Strs) {
     let w = area.width.min(60);
     let h = area.height.min(18);
     if w < 24 || h < 9 {
@@ -577,7 +593,34 @@ fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette) {
         h,
     );
     frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().bg(palette.surface).fg(palette.accent))
+        .style(Style::default().bg(palette.surface))
+        .title_top(
+            Line::from(format!(" zoetrope — {} ", strs.help_title))
+                .centered()
+                .style(
+                    Style::default()
+                        .bg(palette.surface)
+                        .fg(palette.text)
+                        .add_modifier(Modifier::BOLD),
+                ),
+        )
+        .title_bottom(
+            Line::from(format!(" {} ", strs.help_close))
+                .centered()
+                .style(Style::default().bg(palette.surface).fg(palette.subtle)),
+        );
+    frame.render_widget(
+        Paragraph::new(help_lines(palette, strs)).block(block),
+        popup,
+    );
+}
 
+/// The help overlay's rows. The label column is as wide as the widest label in
+/// the language, plus a gap.
+fn help_lines(palette: &rataflow::Palette, strs: &Strs) -> Vec<Line<'static>> {
     let bg = Style::default().bg(palette.surface);
     let key = bg.fg(palette.accent).add_modifier(Modifier::BOLD);
     let txt = bg.fg(palette.text);
@@ -586,84 +629,75 @@ fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette) {
     // The keymap is identical on native and web except quit: a browser tab can't
     // reliably close itself, so there `q`/`ctrl-c` don't apply.
     let quit_hint = if cfg!(target_arch = "wasm32") {
-        "close the browser tab"
+        strs.help_quit_web
     } else {
         "q · ctrl-c"
     };
+    let languages = Locale::ALL
+        .iter()
+        .map(|l| l.native_name())
+        .collect::<Vec<_>>()
+        .join(" · ");
 
-    let lines = vec![
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" camera    ", key),
-            Span::styled("o overview · f follow · pan/zoom = manual", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" layout    ", key),
-            Span::styled("r rearrange the graph", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" navigate  ", key),
-            Span::styled("tab / shift-tab cycle · ↑↓←→ · click select", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" viewport  ", key),
-            Span::styled("h j k l pan · + - zoom · 0 reset · c center", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" panel     ", key),
-            Span::styled("j/k · pgup/pgdn scroll · esc close", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" timeline  ", key),
-            Span::styled("[ ] step prompts ", txt),
-            Span::styled("◆", bg.fg(palette.accent)),
-            Span::styled(" · End/g live · drag to seek", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" pacing    ", key),
-            Span::styled("s skip idle gaps (on = »; off = real-time)", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" info      ", key),
-            Span::styled("i session details (mode, prompts, …)", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" replay    ", key),
-            Span::styled("space pause/resume", txt),
-        ]),
-        Line::from(vec![
-            Span::styled(" quit      ", key),
-            Span::styled(quit_hint, txt),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" status    ", key),
-            Span::styled("● ", bg.fg(palette.success)),
-            Span::styled("active/running  ", txt),
-            Span::styled("◌ ", dim),
-            Span::styled("idle  ", txt),
-            Span::styled("✓ ", bg.fg(palette.accent)),
-            Span::styled("done  ", txt),
-            Span::styled("✗ ", bg.fg(palette.error)),
-            Span::styled("failed", txt),
-        ]),
-        Line::from(vec![
-            Span::styled("           ", key),
-            Span::styled("green edges = agent running", dim),
-        ]),
+    let labels = [
+        strs.sec_camera,
+        strs.sec_layout,
+        strs.sec_navigate,
+        strs.sec_viewport,
+        strs.sec_panel,
+        strs.sec_timeline,
+        strs.sec_pacing,
+        strs.sec_info,
+        strs.sec_replay,
+        strs.sec_language,
+        strs.sec_quit,
+        strs.sec_status,
     ];
+    let label_w = labels.iter().map(|l| cols(l)).max().unwrap_or(0) + 2;
+    let label = |l: &str| Span::styled(format!(" {}", pad(l, label_w)), key);
+    let row = |l: &str, text: String| Line::from(vec![label(l), Span::styled(text, txt)]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(bg.fg(palette.accent))
-        .style(bg)
-        .title_top(
-            Line::from(" zoetrope — keys ")
-                .centered()
-                .style(bg.fg(palette.text).add_modifier(Modifier::BOLD)),
-        )
-        .title_bottom(Line::from(" ? or esc to close ").centered().style(dim));
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    vec![
+        Line::from(""),
+        row(strs.sec_camera, strs.help_camera.into()),
+        row(strs.sec_layout, strs.help_layout.into()),
+        row(strs.sec_navigate, strs.help_navigate.into()),
+        row(strs.sec_viewport, strs.help_viewport.into()),
+        row(strs.sec_panel, strs.help_panel.into()),
+        Line::from(vec![
+            label(strs.sec_timeline),
+            Span::styled(format!("{} ", strs.help_timeline_a), txt),
+            Span::styled("◆", bg.fg(palette.accent)),
+            Span::styled(format!(" · {}", strs.help_timeline_b), txt),
+        ]),
+        row(strs.sec_pacing, strs.help_pacing.into()),
+        row(strs.sec_info, strs.help_info.into()),
+        row(strs.sec_replay, strs.help_replay.into()),
+        row(
+            strs.sec_language,
+            format!("L {} ({languages})", strs.help_language),
+        ),
+        row(strs.sec_quit, quit_hint.into()),
+        Line::from(""),
+        Line::from(vec![
+            label(strs.sec_status),
+            Span::styled("● ", bg.fg(palette.success)),
+            Span::styled(
+                format!("{}/{}  ", strs.status_active, strs.status_running),
+                txt,
+            ),
+            Span::styled("◌ ", dim),
+            Span::styled(format!("{}  ", strs.status_idle), txt),
+            Span::styled("✓ ", bg.fg(palette.accent)),
+            Span::styled(format!("{}  ", strs.status_done), txt),
+            Span::styled("✗ ", bg.fg(palette.error)),
+            Span::styled(strs.status_failed, txt),
+        ]),
+        Line::from(vec![
+            Span::styled(" ".repeat(label_w + 1), key),
+            Span::styled(strs.help_edges, dim),
+        ]),
+    ]
 }
 
 /// Render the flow graph with its `Background` and `MiniMap` companions.
@@ -704,6 +738,7 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
 
     let palette = app.flow.theme.palette();
     let bg = Style::default().bg(palette.surface);
+    let strs = app.locale.strs();
 
     // A format with no title record (Codex) is described by its first prompt.
     let title = app
@@ -711,17 +746,18 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         .title
         .as_deref()
         .or_else(|| app.session.first_prompt())
-        .unwrap_or("session");
+        .unwrap_or(strs.untitled);
 
     // Emergent transport badge — "LIVE" is following + fresh appends, never a
     // hardcoded mode.
-    let (badge, badge_color) = match app.transport() {
-        Transport::Live => (" ● LIVE ", palette.success),
-        Transport::Playing => (" ▶ PLAY ", palette.accent),
-        Transport::Paused => (" ⏸ PAUSE ", palette.accent),
-        Transport::History => (" ⏮ PAST ", palette.subtle),
-        Transport::Idle => (" ■ IDLE ", palette.subtle),
+    let (glyph, word, badge_color) = match app.transport() {
+        Transport::Live => ("●", strs.badge_live, palette.success),
+        Transport::Playing => ("▶", strs.badge_play, palette.accent),
+        Transport::Paused => ("⏸", strs.badge_pause, palette.accent),
+        Transport::History => ("⏮", strs.badge_past, palette.subtle),
+        Transport::Idle => ("■", strs.badge_idle, palette.subtle),
     };
+    let badge = format!(" {glyph} {word} ");
 
     let mut left: Vec<Span> = vec![
         // Wordmark: the gold identity chip in every screenshot.
@@ -748,17 +784,19 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
 
     left.push(Span::styled(
         format!(
-            "  {} agents · {} tools",
-            app.session.agent_count(),
-            app.session.tool_count()
+            "  {}",
+            (strs.counts)(app.session.agent_count(), app.session.tool_count())
         ),
         bg.fg(palette.subtle),
     ));
 
-    match app.camera {
-        Camera::Overview => left.push(Span::styled("  ⌖ overview", bg.fg(palette.subtle))),
-        Camera::Follow => left.push(Span::styled("  ⌖ follow", bg.fg(palette.subtle))),
-        Camera::Manual => {}
+    let camera = match app.camera {
+        Camera::Overview => Some(strs.camera_overview),
+        Camera::Follow => Some(strs.camera_follow),
+        Camera::Manual => None,
+    };
+    if let Some(camera) = camera {
+        left.push(Span::styled(format!("  ⌖ {camera}"), bg.fg(palette.subtle)));
     }
 
     if let Some(err) = &app.last_error {
@@ -768,24 +806,11 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         ));
     }
 
-    // Key hints — the help overlay carries the full list. `q quit` only applies
-    // natively (a browser tab can't close itself), so it's dropped on web.
-    let quit = if cfg!(target_arch = "wasm32") {
-        ""
-    } else {
-        "q quit · "
-    };
-    let hints = if app.mode == Mode::Replay {
-        format!("{quit}? help · space pause")
-    } else {
-        format!("{quit}? help")
-    };
+    let hints = status_hints(strs, app.mode);
 
-    // Reserve the hint area in terminal CELLS, not bytes: the hints contain
-    // multibyte glyphs (`·` is 2 bytes, the arrows 3 each), so `str::len()`
-    // would over-reserve and squeeze the left status. The hint chars are all
-    // single-width BMP, so char count equals display columns here.
-    let hints_cols = hints.chars().count() as u16;
+    // Reserve the hint area in terminal CELLS, not bytes or chars: `·` is 2
+    // bytes, and a CJK hint is 3 bytes but 2 cells per char.
+    let hints_cols = cols(&hints) as u16;
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(hints_cols + 1)]).areas(area);
 
@@ -796,6 +821,32 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
             .alignment(Alignment::Right),
         right_area,
     );
+}
+
+/// The status bar's key hints; the help overlay carries the full list. `q quit`
+/// only applies natively (a browser tab can't close itself), so it's dropped
+/// on web.
+fn status_hints(strs: &Strs, mode: Mode) -> String {
+    let quit = if cfg!(target_arch = "wasm32") {
+        String::new()
+    } else {
+        format!("q {} · ", strs.hint_quit)
+    };
+    if mode == Mode::Replay {
+        format!("{quit}? {} · space {}", strs.hint_help, strs.hint_pause)
+    } else {
+        format!("{quit}? {}", strs.hint_help)
+    }
+}
+
+/// Display columns of `s`: CJK and emoji count 2.
+pub(crate) fn cols(s: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(s)
+}
+
+/// `s` padded with spaces to `width` display columns; unchanged when wider.
+pub(crate) fn pad(s: &str, width: usize) -> String {
+    format!("{s}{}", " ".repeat(width.saturating_sub(cols(s))))
 }
 
 /// Presence color for a status — single source, paired with
@@ -1078,5 +1129,156 @@ mod tests {
         // A workflow/journal subagent (meta with no tool_use_id) → its meta marks.
         let t = compute_scrubber_tally(&[meta_item(None)], 4, 0);
         assert!(t.spawn_at.iter().any(|&s| s), "meta birth marks ❋");
+    }
+
+    mod language {
+        use super::super::{cols, draw, help_lines, status_hints};
+        use crate::i18n::{Locale, SESSION_LABELS};
+        use crate::state::{App, Mode};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::buffer::Buffer;
+        use ratatui::text::Line;
+
+        /// The help dialog's interior: 60 columns less the two borders.
+        const HELP_INTERIOR: usize = 58;
+
+        fn text(line: &Line) -> String {
+            line.spans.iter().map(|s| s.content.as_ref()).collect()
+        }
+
+        fn help(locale: Locale) -> Vec<String> {
+            let palette = rataflow::Theme::Dark.palette();
+            help_lines(&palette, locale.strs())
+                .iter()
+                .map(text)
+                .collect()
+        }
+
+        /// One row of a drawn buffer as text, a wide char counted once.
+        fn row(buf: &Buffer, y: u16) -> String {
+            let mut out = String::new();
+            let mut x = 0;
+            while x < buf.area.width {
+                let symbol = buf[(x, y)].symbol();
+                out.push_str(symbol);
+                x += cols(symbol).max(1) as u16;
+            }
+            out
+        }
+
+        fn screen(app: &mut App) -> String {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            let frame = terminal.draw(|f| draw(f, app)).unwrap();
+            (0..frame.buffer.area.height)
+                .map(|y| row(frame.buffer, y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        /// English reads as it did before the tables, plus the language row.
+        #[test]
+        fn english_help_is_unchanged() {
+            let expected = [
+                "",
+                " camera    o overview · f follow · pan/zoom = manual",
+                " layout    r rearrange the graph",
+                " navigate  tab / shift-tab cycle · ↑↓←→ · click select",
+                " viewport  h j k l pan · + - zoom · 0 reset · c center",
+                " panel     j/k · pgup/pgdn scroll · esc close",
+                " timeline  [ ] step prompts ◆ · End/g live · drag to seek",
+                " pacing    s skip idle gaps (on = »; off = real-time)",
+                " info      i session details (mode, prompts, …)",
+                " replay    space pause/resume",
+                " language  L switch (English · 简体中文)",
+                " quit      q · ctrl-c",
+                "",
+                " status    ● active/running  ◌ idle  ✓ done  ✗ failed",
+                "           green edges = agent running",
+            ];
+            assert_eq!(help(Locale::En), expected);
+        }
+
+        #[test]
+        fn english_status_hints_are_unchanged() {
+            let en = Locale::En.strs();
+            assert_eq!(status_hints(en, Mode::Live), "q quit · ? help");
+            assert_eq!(
+                status_hints(en, Mode::Replay),
+                "q quit · ? help · space pause"
+            );
+        }
+
+        #[test]
+        fn every_language_fits_the_help_dialog() {
+            for locale in Locale::ALL {
+                for line in help(locale) {
+                    assert!(
+                        cols(&line) <= HELP_INTERIOR,
+                        "{locale:?}: {} columns, past the dialog's {HELP_INTERIOR}: {line:?}",
+                        cols(&line)
+                    );
+                }
+            }
+        }
+
+        /// The session dialog pads labels to 8 columns and lets a longer one
+        /// push its value right, as English's `last prompt` does. No language
+        /// pushes further than English.
+        #[test]
+        fn no_session_label_is_wider_than_the_widest_english() {
+            let labels = |locale: Locale| {
+                let strs = locale.strs();
+                SESSION_LABELS
+                    .iter()
+                    .map(|l| strs.session_label(l))
+                    .chain([strs.info_row_title, strs.info_row_count])
+                    .collect::<Vec<_>>()
+            };
+            let widest = labels(Locale::En).into_iter().map(cols).max().unwrap();
+            for locale in Locale::ALL {
+                for label in labels(locale) {
+                    assert!(
+                        cols(label) <= widest,
+                        "{locale:?}: {label:?} is wider than English's {widest} columns"
+                    );
+                }
+            }
+        }
+
+        /// Every language draws a whole frame, overlays open, without a panic
+        /// and in its own words.
+        #[test]
+        fn every_language_draws_its_own_words() {
+            for locale in Locale::ALL {
+                let mut app = App::new("s".into(), Mode::Replay);
+                app.set_locale(locale);
+                app.show_help = true;
+                let strs = locale.strs();
+                let with_help = screen(&mut app);
+                assert!(with_help.contains(&format!("zoetrope — {}", strs.help_title)));
+                assert!(with_help.contains(&status_hints(strs, Mode::Replay)));
+
+                app.show_help = false;
+                app.show_info = true;
+                assert!(screen(&mut app).contains(strs.info_close));
+            }
+        }
+
+        #[test]
+        fn chinese_draws_in_chinese() {
+            let mut app = App::new("s".into(), Mode::Replay);
+            app.set_locale(Locale::ZhHans);
+            app.show_help = true;
+            let shown = screen(&mut app);
+            for word in [
+                "按键",
+                "? 或 esc 关闭",
+                "q 退出 · ? 帮助 · space 暂停",
+                "镜头",
+            ] {
+                assert!(shown.contains(word), "missing {word:?} in\n{shown}");
+            }
+        }
     }
 }
