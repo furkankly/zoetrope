@@ -323,10 +323,6 @@ pub fn recorded_run(custom_type: Option<&str>, data: &Value) -> Option<Run> {
     })
 }
 
-/// The agent a spawning call's result names by the extension's own id,
-/// for one that runs on after the call returns or whose file the result
-/// does not give: `details.agentId` (tintinweb, gotgenes), `details.asyncId`
-/// (`pi-subagents`, a background run).
 /// The runs omp's task tool records, by agent id: in the call's result
 /// (`TaskToolDetails`, which always carries `projectAgentsDir`, `null` or
 /// not), and in the `job_result` record of a call that ran in the
@@ -406,6 +402,52 @@ pub fn job_runs<'a>(custom_type: Option<&str>, data: &'a Value) -> Option<(&'a s
     Some((call, task_runs(details)))
 }
 
+/// The runs omp's report of its background jobs records: the result of a
+/// call that manages them, `wait` or `cancel` (`details.op`, and `jobs[]`, a
+/// `JobSnapshot` each, `async/job-control.ts`), and the `async-result`
+/// message that delivers the jobs the model did not collect itself
+/// (`details.jobs[]`, with `jobId` and `agentId`), 19.8.14. An agent's job
+/// is of `type` `task`, its id the agent's, and its `status` `running`,
+/// `completed`, `failed` or `cancelled`. A job a task call started also
+/// gets a `job_result` record at its end; one started another way, by a
+/// `task` call made from `eval`, ends only here.
+pub fn job_report_runs(custom_type: Option<&str>, details: &Value) -> Vec<Run> {
+    let id_key: &[&str] = match custom_type {
+        None if details.get("op").and_then(Value::as_str).is_some() => &["id"],
+        Some("async-result") => &["agentId", "jobId"],
+        _ => return Vec::new(),
+    };
+    details
+        .get("jobs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|j| j.get("type").and_then(Value::as_str) == Some("task"))
+        .filter_map(|j| {
+            let id = id_key
+                .iter()
+                .find_map(|k| j.get(*k).and_then(Value::as_str))
+                .filter(|id| !id.is_empty())?;
+            let end = match j.get("status").and_then(Value::as_str) {
+                Some("completed") => Some(RunEnd::Completed),
+                Some("failed") => Some(RunEnd::Failed),
+                Some("cancelled") => Some(RunEnd::Stopped),
+                _ => None,
+            };
+            Some(Run {
+                id: None,
+                at: RunAt::Child(id.to_string()),
+                agent: None,
+                end,
+            })
+        })
+        .collect()
+}
+
+/// The agent a spawning call's result names by the extension's own id,
+/// for one that runs on after the call returns or whose file the result
+/// does not give: `details.agentId` (tintinweb, gotgenes), `details.asyncId`
+/// (`pi-subagents`, a background run).
 pub fn result_agent_id(details: &Value) -> Option<&str> {
     ["agentId", "asyncId"]
         .iter()
@@ -566,5 +608,32 @@ mod tests {
         assert!(matches!(l.body, Body::Other(_)));
         assert!(parse_line("not json").is_none());
         assert!(parse_line(r#"{"no":"type"}"#).is_none());
+    }
+
+    // omp 19.8.14: agents started by a `task` call made from `eval`, whose
+    // ends only omp's job reports record.
+    #[test]
+    fn omps_job_reports_end_the_agents_they_name() {
+        let ends = |runs: Vec<Run>| -> Vec<(RunAt, Option<RunEnd>)> {
+            runs.into_iter().map(|r| (r.at, r.end)).collect()
+        };
+        let wait: Value = serde_json::from_str(r#"{"op":"wait","meta":{"source":{"type":"report","value":"background jobs snapshot"}},"jobs":[{"id":"ReadNotes","type":"task","status":"completed","label":"ReadNotes","durationMs":3237,"settledAtMs":1798238873234},{"id":"Nester","type":"task","status":"running","label":"Nester"},{"id":"Leaf","type":"task","status":"failed"},{"id":"Gone","type":"task","status":"cancelled"},{"id":"build","type":"bash","status":"completed"}]}"#).unwrap();
+        assert_eq!(
+            ends(job_report_runs(None, &wait)),
+            vec![
+                (RunAt::Child("ReadNotes".into()), Some(RunEnd::Completed)),
+                (RunAt::Child("Nester".into()), None),
+                (RunAt::Child("Leaf".into()), Some(RunEnd::Failed)),
+                (RunAt::Child("Gone".into()), Some(RunEnd::Stopped)),
+            ]
+        );
+        let delivered: Value = serde_json::from_str(r#"{"meta":{"source":{"type":"report","value":"background job delivery"}},"jobs":[{"jobId":"CatMissing","type":"task","status":"completed","agentId":"CatMissing","label":"CatMissing","durationMs":3604}]}"#).unwrap();
+        assert_eq!(
+            ends(job_report_runs(Some("async-result"), &delivered)),
+            vec![(RunAt::Child("CatMissing".into()), Some(RunEnd::Completed))]
+        );
+        // Another tool's result, or another message, names no job.
+        assert!(job_report_runs(None, &delivered).is_empty());
+        assert!(job_report_runs(Some("subagent-notify"), &delivered).is_empty());
     }
 }

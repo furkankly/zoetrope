@@ -278,7 +278,8 @@ impl Stream {
                 details,
             } => {
                 if let Some(details) = details {
-                    let runs = wire::notified_runs(custom_type.as_deref(), details);
+                    let mut runs = wire::notified_runs(custom_type.as_deref(), details);
+                    runs.extend(wire::job_report_runs(custom_type.as_deref(), details));
                     self.runs(owner, None, runs, &mut out);
                 }
                 out.push(by(FactKind::Activity));
@@ -374,6 +375,9 @@ impl Stream {
                     let mut runs = wire::results_runs(details);
                     runs.extend(wire::task_runs(details));
                     self.runs(owner, Some(call), runs, out);
+                    // A report of jobs ends agents; it spawned none of them.
+                    let reported = wire::job_report_runs(None, details);
+                    self.runs(owner, None, reported, out);
                     if let Some(id) = wire::result_agent_id(details) {
                         self.named(owner, call, id, out);
                     }

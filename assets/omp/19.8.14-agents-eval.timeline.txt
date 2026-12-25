@@ -1,0 +1,65 @@
+2026-12-25T22:47:16.340+00:00  Agent@main
+2026-12-25T22:47:16.398+00:00  Model@main
+2026-12-25T22:47:16.491+00:00  Prompt@main
+2026-12-25T22:47:21.747+00:00  Model@main Reasoning@main ToolStart@main ToolStart@main Tokens@main
+2026-12-25T22:47:21.756+00:00  ToolEnd@main
+2026-12-25T22:47:21.766+00:00  Agent@CatMissing
+2026-12-25T22:47:21.768+00:00  ToolEnd@main Spawn@main Agent@CatMissing
+2026-12-25T22:47:21.786+00:00  Model@CatMissing
+2026-12-25T22:47:21.793+00:00  Agent@CatMissing Label@CatMissing
+2026-12-25T22:47:22.576+00:00  Activity@CatMissing
+2026-12-25T22:47:23.942+00:00  Model@CatMissing ToolStart@CatMissing Tokens@CatMissing
+2026-12-25T22:47:24.012+00:00  ToolEnd@CatMissing
+2026-12-25T22:47:25.360+00:00  Model@CatMissing Reasoning@CatMissing Tokens@CatMissing
+2026-12-25T22:47:25.371+00:00  Label@CatMissing Ended@CatMissing
+2026-12-25T22:47:29.346+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:29.347+00:00  ToolEnd@main
+2026-12-25T22:47:29.348+00:00  Ended@CatMissing Activity@main
+2026-12-25T22:47:33.740+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:33.742+00:00  ToolEnd@main
+2026-12-25T22:47:39.499+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:39.542+00:00  ToolEnd@main
+2026-12-25T22:47:47.203+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:47.873+00:00  ToolEnd@main
+2026-12-25T22:47:49.954+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T22:47:50+00:00  Agent@ReadNotes
+2026-12-25T22:47:50.008+00:00  Model@ReadNotes
+2026-12-25T22:47:50.014+00:00  Agent@ReadNotes Label@ReadNotes
+2026-12-25T22:47:50.024+00:00  ToolEnd@main
+2026-12-25T22:47:50.789+00:00  Activity@ReadNotes
+2026-12-25T22:47:51.933+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:52.228+00:00  Model@ReadNotes ToolStart@ReadNotes Tokens@ReadNotes
+2026-12-25T22:47:52.237+00:00  ToolEnd@ReadNotes
+2026-12-25T22:47:53.231+00:00  Model@ReadNotes Reasoning@ReadNotes Tokens@ReadNotes
+2026-12-25T22:47:53.235+00:00  ToolEnd@main Ended@ReadNotes
+2026-12-25T22:47:58.315+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:47:58.325+00:00  ToolEnd@main
+2026-12-25T22:47:58.329+00:00  Agent@Nester
+2026-12-25T22:47:58.338+00:00  Model@Nester
+2026-12-25T22:47:58.345+00:00  Agent@Nester Label@Nester
+2026-12-25T22:47:59.117+00:00  Activity@Nester
+2026-12-25T22:47:59.471+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T22:48:02.648+00:00  Agent@Nester/Nester.Leaf
+2026-12-25T22:48:02.661+00:00  Model@Nester/Nester.Leaf
+2026-12-25T22:48:02.665+00:00  Agent@Nester/Nester.Leaf Label@Nester/Nester.Leaf
+2026-12-25T22:48:02.669+00:00  Activity@Nester/Nester.Leaf
+2026-12-25T22:48:02.764+00:00  Model@Nester Reasoning@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T22:48:02.775+00:00  ToolEnd@Nester Spawn@Nester Agent@Nester/Nester.Leaf
+2026-12-25T22:48:04.026+00:00  Model@Nester Reasoning@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T22:48:04.167+00:00  Model@Nester/Nester.Leaf ToolStart@Nester/Nester.Leaf Tokens@Nester/Nester.Leaf
+2026-12-25T22:48:04.188+00:00  ToolEnd@Nester/Nester.Leaf
+2026-12-25T22:48:04.491+00:00  ToolEnd@main
+2026-12-25T22:48:05.450+00:00  Model@Nester/Nester.Leaf Reasoning@Nester/Nester.Leaf Tokens@Nester/Nester.Leaf
+2026-12-25T22:48:05.464+00:00  Label@Nester/Nester.Leaf Ended@Nester/Nester.Leaf
+2026-12-25T22:48:05.467+00:00  ToolEnd@Nester Ended@Nester/Nester.Leaf
+2026-12-25T22:48:05.529+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T22:48:06.795+00:00  Model@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T22:48:06.801+00:00  ToolEnd@Nester
+2026-12-25T22:48:08.602+00:00  Model@Nester Reasoning@Nester Tokens@Nester
+2026-12-25T22:48:08.619+00:00  ToolEnd@main Ended@Nester
+2026-12-25T22:48:10.477+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:48:10.495+00:00  ToolEnd@main
+2026-12-25T22:48:15.510+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T22:48:15.538+00:00  ToolEnd@main
+2026-12-25T22:48:17.014+00:00  Model@main Reasoning@main Tokens@main
+2026-12-25T22:48:17.032+00:00  Activity@main
