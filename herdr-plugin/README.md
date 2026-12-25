@@ -22,8 +22,9 @@ is installed.
 
 **The plugin install** checks that a `zoe` new enough to open a session by id
 is on `PATH`, and installs one with Homebrew or cargo when it is missing. An
-older `zoe` is reported with the upgrade commands, never replaced. `jq` is
-needed as well.
+older `zoe` is reported with the upgrade commands, never replaced. It checks
+for `jq` too, which the scripts read Herdr's JSON with, and gives the command
+to install it when it is missing (macOS ships it from 15 on).
 
 **On Windows** the scripts run under the bash that ships with
 [Git for Windows](https://git-scm.com/download/win) (`winget install Git.Git`),
