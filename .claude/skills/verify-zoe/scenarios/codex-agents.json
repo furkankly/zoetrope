@@ -13,7 +13,7 @@
   "README.md": "# notes\nA tiny fixture project for zoe verification.\n"
  },
  "timeout_s": 900,
- "prompt": "This is a verification run. Do exactly this, then stop. Do not edit any files.\n1. Spawn two subagents in parallel and wait for both.\n   - Agent \"counter\": count the lines of each .txt file under data/ with a shell command and report the counts.\n   - Agent \"prober\": run `cat missing.txt` (it fails; that is expected, do not retry), then list the project's files with a shell command, and report both.\n2. When both have finished, run `wc -l README.md` yourself.\n3. Reply with one sentence summarizing what the agents found.",
+ "prompt": "This is a verification run. Do exactly this, then stop. Do not edit any files.\n1. Spawn two subagents in parallel and wait for both. Leave their commands to them: do not run any of them yourself.\n   - Agent \"counter\": count the lines of each .txt file under data/ with a shell command and report the counts.\n   - Agent \"prober\": run `cat missing.txt` as a command of its own, not joined to any other with `;` or `&&` (it fails; that is expected, do not retry), then list the project's files with a separate shell command, and report both.\n2. When both have finished, run `wc -l README.md` yourself.\n3. Reply with one sentence summarizing what the agents found.",
  "expect": {
   "subagents": 2,
   "statuses_min": {
