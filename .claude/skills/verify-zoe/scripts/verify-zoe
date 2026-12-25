@@ -1012,7 +1012,7 @@ def trim(text, provider):
     if provider == "claude":
         text = "".join(l for l in text.splitlines(keepends=True) if record_kind(l) not in TRIM)
         return edit_records(text, cut_claude)
-    if provider == "pi":
+    if provider in ("pi", "omp"):
         return edit_records(text, cut_pi)
     return edit_records(text, cut_codex)
 
@@ -1065,7 +1065,7 @@ def cmd_promote(args):
     root_rel = next(rel for _src, rel in files
                     if rel == f"{m['session_id']}.jsonl" or
                     (provider == "codex" and m["session_id"] in os.path.basename(rel)) or
-                    (provider == "pi" and rel == os.path.basename(m["root"])))
+                    (provider in ("pi", "omp") and rel == os.path.basename(m["root"])))
     write_tree(dest, texts)
     if texts != full:
         with tempfile.TemporaryDirectory() as untrimmed:
@@ -1094,7 +1094,9 @@ def cmd_promote(args):
         sys.exit("verify-zoe: the anonymized fixture no longer shows its scenario; not promoted")
 
     # UPDATE_GOLDEN rewrites every fixture's goldens; only the new ones may change.
-    test = f"provider::{provider}::tests::captures_conform"
+    # omp's format is pi's, read by the same module.
+    module = "pi" if provider == "omp" else provider
+    test = f"provider::{module}::tests::captures_conform"
     env = dict(os.environ, UPDATE_GOLDEN="1")
     g = subprocess.run(["cargo", "test", "-q", "--lib", test], cwd=ROOT, env=env,
                        capture_output=True, text=True)
@@ -1113,6 +1115,12 @@ def cmd_promote(args):
         for f in glob.glob(dest + ".*.txt"):
             os.remove(f)
         sys.exit("verify-zoe: writing the golden files failed; promoted nothing")
+    missing = [f for f in (dest + ".model.txt", dest + ".timeline.txt") if not os.path.exists(f)]
+    if missing:
+        shutil.rmtree(dest)
+        for f in glob.glob(dest + ".*.txt"):
+            os.remove(f)
+        sys.exit(f"verify-zoe: {test} wrote no golden file ({', '.join(missing)}); promoted nothing")
     print(f"promoted {len(files)} file(s) to {os.path.relpath(dest, ROOT)}, golden files written.")
     print("review before committing: git status assets/ && git diff assets/")
     return 0
