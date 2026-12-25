@@ -124,7 +124,7 @@ Fixtures are retired by deleting their folder and goldens, once no one can still
 $V cleanup target/verify-zoe/R1
 ```
 
-Derives every path from the run id and scenario names, never from a manifest's paths: it kills the run's two tmux servers (`zoe-verify-<run>`, `zoe-verify-<run>-tui`), deletes the scratch projects, the Claude Code project and temp folders named after them, and the Codex rollouts whose recorded cwd is exactly a scratch project, so the runs don't clutter `claude --resume` and `codex resume`. Codex also indexes threads in `~/.codex/state_5.sqlite`; cleanup leaves those rows alone (they point at deleted files). The copies under `transcript/` stay. Never kill tmux or zoe by name, and never delete from the stores by hand.
+Derives every path from the run id and scenario names, never from a manifest's paths: it kills the run's two tmux servers (`zoe-verify-<run>`, `zoe-verify-<run>-tui`), deletes the scratch projects, the Claude Code project and temp folders named after them, and the Codex rollouts whose recorded cwd is exactly a scratch project, so the runs don't clutter `claude --resume` and `codex resume`. That includes a rollout Codex compressed to `.jsonl.zst` after a week, read through the `zstd` command; without it, cleanup says how many it could not check and leaves them. Codex also indexes threads in `~/.codex/state_5.sqlite`; cleanup leaves those rows alone (they point at deleted files). The copies under `transcript/` stay. Never kill tmux or zoe by name, and never delete from the stores by hand.
 
 Run cleanup after every run, failed ones included, once you have read the evidence.
 
