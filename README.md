@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  English · <a href="https://github.com/furkankly/zoetrope/blob/main/README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <a href="https://crates.io/crates/zoetrope"><img src="https://img.shields.io/crates/v/zoetrope.svg?style=flat&labelColor=121212&color=d7af00&logo=Rust&logoColor=white" alt="crates.io"></a>
   <a href="https://docs.rs/zoetrope"><img src="https://img.shields.io/docsrs/zoetrope?style=flat&labelColor=121212&color=d7af00&logo=docs.rs&logoColor=white" alt="docs.rs"></a>
   <a href="https://crates.io/crates/zoetrope"><img src="https://img.shields.io/crates/d/zoetrope.svg?style=flat&labelColor=121212&color=d7af00" alt="downloads"></a>
@@ -141,8 +145,11 @@ with `zoe <file>`. `zoe inspect` prints the file it read.
 
 zoe speaks English and Simplified Chinese, and starts in your system's language: the
 first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set. `ZOE_LANG=zh` (or `en`)
-picks one for zoe alone, and `L` switches while it runs. The commands, `zoe inspect`
-and these docs stay in English.
+picks one for zoe alone, and `L` switches while it runs. The browser app and the site
+have a page per language, [`/app`](https://zoetrope.furkankly.dev/app) in English and
+[`/zh-cn/app`](https://zoetrope.furkankly.dev/zh-cn/app/) in Chinese, and `L` switches
+there too. The commands and `zoe inspect` stay in English. This README has a
+[Chinese translation](https://github.com/furkankly/zoetrope/blob/main/README.zh-CN.md).
 
 The same engine also runs [in the browser](https://zoetrope.furkankly.dev/app),
 compiled to WebAssembly via [ratzilla](https://github.com/ratatui/ratzilla). Open a
