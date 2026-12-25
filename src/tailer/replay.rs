@@ -10,7 +10,7 @@ use std::path::Path;
 
 use tokio::sync::mpsc;
 
-use crate::provider::{Provider, ReadMode, Session, Stream, Target, open};
+use crate::provider::{Provider, ReadMode, Session, Stream, Target, open, text};
 
 use super::item::{ReplayItem, date_and_sort};
 use super::live::{LiveSession, SnapshotSeed, tail_loop};
@@ -112,7 +112,7 @@ pub(crate) fn build_replay(
             // A whole-read sidecar states its facts once it parses; one that
             // does not yet (mid-write) is left for the follow-up tail to retry.
             ReadMode::Whole => {
-                if let Ok(text) = std::fs::read_to_string(&file.path)
+                if let Ok(text) = text::read_to_string(&file.path)
                     && let Some(statement) = p.sidecar(file, &text)
                 {
                     items.push(ReplayItem::new(statement));
@@ -137,9 +137,10 @@ pub(crate) fn build_replay(
 /// Parse all complete lines of a file into [`ReplayItem`]s through `stream`.
 /// Returns the number of bytes consumed — up to and including the last
 /// newline; a trailing newline-less fragment is a mid-write line, left for the
-/// follow-up tail to emit once its newline lands.
+/// follow-up tail to emit once its newline lands. A compressed file counts its
+/// decoded bytes, which is what the tail's offset counts too.
 fn parse_file_into(path: &Path, stream: &mut Stream, items: &mut Vec<ReplayItem>) -> u64 {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = text::read(path) else {
         return 0;
     };
     let consumed = bytes

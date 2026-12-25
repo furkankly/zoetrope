@@ -573,7 +573,7 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
     <script is:inline set:html={i18nScript} />
 
     <script is:inline type="module">
-      import init, { zoetrope_load, zoetrope_append, zoetrope_session_file, zoetrope_set_locale } from '/wasm/web.js';
+      import init, { zoetrope_load, zoetrope_append, zoetrope_session_file, zoetrope_set_locale, zoetrope_inflate } from '/wasm/web.js';
 
       const statusEl = document.getElementById('status');
       const dropEl = document.getElementById('drop');
@@ -642,13 +642,29 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         return `${bytes} B`;
       }
 
+      // A file an agent compressed once finished (Codex's `.jsonl.zst`) is
+      // zstd, told by its first bytes as the engine tells it, and decoded by
+      // the engine. Nothing appends to it in that form: read whole, once.
+      const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+      async function compressed(file) {
+        const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+        return head.length === 4 && ZSTD_MAGIC.every((b, i) => head[i] === b);
+      }
+      async function inflated(file) {
+        const text = zoetrope_inflate(new Uint8Array(await file.arrayBuffer()));
+        if (text === undefined) throw new Error(t('errInflate', { name: file.name }));
+        return text;
+      }
+
       // The complete lines a file gained past byte `offset`: everything up to
       // its last newline. A trailing partial line (a file mid-write) waits for
-      // its newline, and only the new bytes are read, not the whole file.
+      // its newline, and only the new bytes are read, not the whole file. A
+      // compressed file is read at offset 0 only; its offset then counts the
+      // decoded bytes, past its size on disk, so it is never read again.
       async function freshLines(x, offset) {
         const file = typeof x.getFile === 'function' ? await x.getFile() : x;
         if (file.size <= offset) return { fresh: '', offset };
-        const rest = await file.slice(offset).text();
+        const rest = offset === 0 && (await compressed(file)) ? await inflated(file) : await file.slice(offset).text();
         const nl = rest.lastIndexOf('\n');
         if (nl < 0) return { fresh: '', offset };
         const fresh = rest.slice(0, nl);
@@ -658,10 +674,11 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
       // A File, or a FileSystemFileHandle, as text.
       async function textOf(x) {
         const file = typeof x.getFile === 'function' ? await x.getFile() : x;
-        return file.text();
+        return (await compressed(file)) ? inflated(file) : file.text();
       }
       async function headOf(x, bytes = 65536) {
         const file = typeof x.getFile === 'function' ? await x.getFile() : x;
+        if (await compressed(file)) return (await inflated(file)).slice(0, bytes);
         return file.slice(0, bytes).text();
       }
 
@@ -726,10 +743,15 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         const roots = files.filter((f) => bare(f) && f.name.endsWith('.jsonl') && !f.name.startsWith('agent-') && f.name !== 'journal.jsonl');
         const rootStem = roots.length === 1 ? roots[0].name.slice(0, -'.jsonl'.length) : null;
         const entries = [];
-        for (const f of files) {
-          let path = f.zoePath || f.webkitRelativePath || f.name;
-          if (rootStem && bare(f) && f.name.startsWith('agent-')) path = `${rootStem}/subagents/${f.name}`;
-          entries.push({ path, text: await f.text() });
+        try {
+          for (const f of files) {
+            let path = f.zoePath || f.webkitRelativePath || f.name;
+            if (rootStem && bare(f) && f.name.startsWith('agent-')) path = `${rootStem}/subagents/${f.name}`;
+            entries.push({ path, text: await textOf(f) });
+          }
+        } catch (e) {
+          say('errOpenSession', { error: e?.message ?? e }, { err: true });
+          return;
         }
         const label = files.length === 1 ? files[0].name : t('files', { n: files.length });
         const summary = applyLoad(entries, false, label);
@@ -912,7 +934,9 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
       // Nothing in a path says which session a rollout belongs to; its first
       // line does. So detection reads heads, and a session is a root rollout
       // (`thread_source: "user"`) plus every rollout whose first line names it.
-      const ROLLOUT = /^rollout-.*\.jsonl$/i;
+      // A rollout untouched for a week may be compressed, `.jsonl.zst`; when
+      // the plain one is beside it, it was made plain again and is the one.
+      const ROLLOUT = /^rollout-.*\.jsonl(\.zst)?$/i;
 
       // What a rollout is, by its first line, as the engine sees it: which
       // session it belongs to and whether it is the root. null if the head
@@ -938,13 +962,16 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
       const dayOf = (name) => name.slice(8, 18).replaceAll('-', '/');
       async function walkRollouts(dir, depth = 0) {
         const out = [];
+        const here = [];
         for await (const [name, h] of dir.entries()) {
           if (h.kind === 'file') {
-            if (ROLLOUT.test(name)) out.push({ name, handle: h, day: dayOf(name) });
+            if (ROLLOUT.test(name)) here.push({ name, handle: h, day: dayOf(name) });
           } else if (depth < 3 && /^\d{2,4}$/.test(name)) {
             out.push(...(await walkRollouts(h, depth + 1)));
           }
         }
+        const names = new Set(here.map((r) => r.name));
+        out.push(...here.filter((r) => !(r.name.endsWith('.zst') && names.has(r.name.slice(0, -4)))));
         return out;
       }
 
@@ -1161,8 +1188,11 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
 
       async function codexFromFiles(files) {
         const bySession = new Map();
+        const where = (f) => f.webkitRelativePath || f.name;
+        const names = new Set(files.map(where));
         for (const f of files) {
           if (!ROLLOUT.test(f.name)) continue;
+          if (f.name.endsWith('.zst') && names.has(where(f).slice(0, -4))) continue; // made plain again
           const meta = await rolloutMeta(f);
           if (!meta) continue;
           const s = bySession.get(meta.session) ?? bySession.set(meta.session, { root: null, children: [] }).get(meta.session);

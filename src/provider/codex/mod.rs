@@ -565,24 +565,66 @@ mod tests {
         assert!(!fixtures.is_empty(), "no fixtures under {}", dir.display());
         for fixture in fixtures {
             let name = fixture.file_name().unwrap().to_str().unwrap().to_string();
-            let rollouts = discovery::all_rollouts(&fixture);
-            let root = rollouts
-                .iter()
-                .find(|p| discovery::read_meta(p).is_some_and(|m| m.is_root()))
-                .unwrap_or_else(|| panic!("{name}: no root rollout"))
-                .clone();
-            let streams = move || -> Vec<Vec<Statement>> {
-                discovery::session_rollouts(&root)
-                    .into_iter()
-                    .map(|(path, _)| {
-                        let text = std::fs::read_to_string(&path).unwrap();
-                        let mut stream = Stream::new();
-                        text.lines().filter_map(|l| stream.push(l)).collect()
-                    })
-                    .collect()
-            };
-            crate::provider::harness::conform("codex", &name, streams);
+            conform_tree(&fixture, &name);
         }
+    }
+
+    /// The same captures with every other rollout compressed, the root among
+    /// them, as Codex leaves a session whose threads went cold at different
+    /// times: found, read and folded to the same goldens as the plain ones.
+    #[test]
+    fn compressed_captures_conform_to_the_same_goldens() {
+        let Some(dir) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let mut fixtures: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        fixtures.sort();
+        for fixture in fixtures {
+            let name = fixture.file_name().unwrap().to_str().unwrap().to_string();
+            let copy = crate::provider::env::scratch("codex-zst");
+            let plain = discovery::all_rollouts(&fixture);
+            for (i, rollout) in plain.iter().enumerate() {
+                let to = copy.join(rollout.strip_prefix(&fixture).unwrap());
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                let bytes = std::fs::read(rollout).unwrap();
+                if i % 2 == 0 {
+                    let zst = to.with_extension("jsonl.zst");
+                    std::fs::write(zst, crate::provider::text::compress(&bytes)).unwrap();
+                } else {
+                    std::fs::write(&to, bytes).unwrap();
+                }
+            }
+            assert_eq!(discovery::all_rollouts(&copy).len(), plain.len());
+            conform_tree(&copy, &name);
+            std::fs::remove_dir_all(&copy).unwrap();
+        }
+    }
+
+    /// One capture's session, found under `tree` and read the way a feeder
+    /// reads it, through the conformance check against `name`'s goldens.
+    fn conform_tree(tree: &std::path::Path, name: &str) {
+        let rollouts = discovery::all_rollouts(tree);
+        let root = rollouts
+            .iter()
+            .find(|p| discovery::read_meta(p).is_some_and(|m| m.is_root()))
+            .unwrap_or_else(|| panic!("{name}: no root rollout"))
+            .clone();
+        let streams = move || -> Vec<Vec<Statement>> {
+            discovery::session_rollouts(&root)
+                .into_iter()
+                .map(|(path, _)| {
+                    let text = crate::provider::text::read_to_string(&path).unwrap();
+                    let mut stream = Stream::new();
+                    text.lines().filter_map(|l| stream.push(l)).collect()
+                })
+                .collect()
+        };
+        crate::provider::harness::conform("codex", name, streams);
     }
 
     use std::path::PathBuf;

@@ -4,8 +4,14 @@
 //! back complete lines, and buffer the trailing partial. Knows nothing about
 //! any format: parsing is the provider's job. [`consume_bytes`] is pure over the
 //! byte stream (no filesystem), so it is unit-testable directly.
+//!
+//! A compressed file is finished (see [`text`]): it is read whole on first
+//! contact and never again, its offset counting decoded bytes. It changes only
+//! by being made plain again, to be written to, which reads as a reset.
 
 use std::path::Path;
+
+use crate::provider::text;
 
 /// A single line longer than this (no newline yet) is treated as pathological:
 /// the buffered prefix is dropped and parsing resyncs at the next newline, so a
@@ -27,6 +33,12 @@ pub struct TailState {
     /// the new file is not shorter than the old offset (`None` off unix, or
     /// before the first read).
     identity: Option<(u64, u64)>,
+    /// Whether the file's first bytes have been looked at for compression.
+    /// Once per file: a file is only ever replaced by another, never
+    /// compressed in place.
+    sniffed: bool,
+    /// The file is compressed: read whole, finished.
+    sealed: bool,
 }
 
 /// Outcome of reading appended bytes from a file.
@@ -45,24 +57,32 @@ pub(crate) enum ReadResult {
 /// Stat `path`, read any bytes appended past `state.offset`, and feed them
 /// through [`consume_bytes`]. Detects truncation (`len < offset`) as well as
 /// replacement by a different file (inode change, even to an equal-or-longer
-/// one) and resets the state, returning [`ReadResult::Reset`].
+/// one) and resets the state, returning [`ReadResult::Reset`]. A compressed
+/// file is read whole once (see the module docs).
 pub(crate) fn read_appended(path: &Path, state: &mut TailState) -> ReadResult {
     use std::io::{Read, Seek, SeekFrom};
 
+    if state.sealed {
+        return recheck_sealed(path, state);
+    }
     let metadata = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(_) => return ReadResult::Missing,
     };
     let len = metadata.len();
     let identity = file_identity(&metadata);
+    if !state.sniffed {
+        match sniff(path) {
+            Some(true) => return read_sealed(path, state, identity),
+            Some(false) => state.sniffed = true,
+            None => return ReadResult::Missing,
+        }
+    }
     let replaced = matches!((identity, state.identity), (Some(new), Some(old)) if new != old);
 
     if len < state.offset || replaced {
         // Truncation / rotation: reset everything.
-        state.offset = 0;
-        state.partial.clear();
-        state.overflowed = false;
-        state.identity = identity;
+        reset(state, identity);
         return ReadResult::Reset;
     }
     if len == state.offset {
@@ -87,6 +107,69 @@ pub(crate) fn read_appended(path: &Path, state: &mut TailState) -> ReadResult {
     state.offset += n as u64;
 
     ReadResult::Lines(consume_bytes(state, &buf))
+}
+
+/// Forget everything read, for a file that was truncated or replaced: the
+/// next read starts it over, and looks at its first bytes again.
+fn reset(state: &mut TailState, identity: Option<(u64, u64)>) {
+    *state = TailState {
+        identity,
+        ..TailState::default()
+    };
+}
+
+/// Whether the file at `path` starts compressed; `None` if it cannot be read.
+fn sniff(path: &Path) -> Option<bool> {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut got = 0;
+    while got < head.len() {
+        match file.read(&mut head[got..]).ok()? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    Some(text::is_compressed(&head[..got]))
+}
+
+/// First contact with a compressed file: all of it, decoded, unless a replay
+/// already read it (an offset seeded from the bulk parse, in decoded bytes).
+fn read_sealed(path: &Path, state: &mut TailState, identity: Option<(u64, u64)>) -> ReadResult {
+    state.sniffed = true;
+    state.sealed = true;
+    state.identity = identity;
+    if state.offset > 0 {
+        return ReadResult::NoChange;
+    }
+    let Ok(bytes) = text::read(path) else {
+        // Not decodable: state none of it rather than half. Not retried each
+        // tick either: a compressed file is published whole (Codex writes a
+        // temporary and renames it), so it will not decode later.
+        return ReadResult::NoChange;
+    };
+    state.offset = bytes.len() as u64;
+    ReadResult::Lines(consume_bytes(state, &bytes))
+}
+
+/// A compressed file already read: unchanged, unless it was made plain again
+/// to be written to (its plain sibling is there, the compressed one may still
+/// be for a moment) or replaced. Either is a reset, which the caller turns
+/// into a re-attach that finds the plain file.
+fn recheck_sealed(path: &Path, state: &mut TailState) -> ReadResult {
+    if text::plain_sibling(path).is_some_and(|plain| plain.is_file()) {
+        reset(state, None);
+        return ReadResult::Reset;
+    }
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return ReadResult::Missing;
+    };
+    let identity = file_identity(&metadata);
+    if matches!((identity, state.identity), (Some(new), Some(old)) if new != old) {
+        reset(state, identity);
+        return ReadResult::Reset;
+    }
+    ReadResult::NoChange
 }
 
 /// Apply newly appended bytes to a [`TailState`], returning the parsed entries
@@ -370,6 +453,47 @@ mod tests {
         assert!(matches!(r, ReadResult::Lines(ref v) if v.len() == 2));
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// A compressed file is read whole, once, whatever its size on disk says
+    /// against the decoded offset; made plain again beside it, it resets.
+    #[test]
+    fn a_compressed_file_is_read_once_until_made_plain() {
+        let dir = crate::provider::env::scratch("tail-sealed");
+        let plain = dir.join("rollout-x.jsonl");
+        let zst = dir.join("rollout-x.jsonl.zst");
+        let lines = b"{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n";
+        std::fs::write(&zst, text::compress(lines)).unwrap();
+
+        let mut state = TailState::default();
+        let r = read_appended(&zst, &mut state);
+        assert!(matches!(r, ReadResult::Lines(ref v) if v.len() == 2));
+        assert_eq!(state.offset, lines.len() as u64);
+        assert!(matches!(
+            read_appended(&zst, &mut state),
+            ReadResult::NoChange
+        ));
+
+        // Seeded by a replay that read it: nothing more to say.
+        let mut seeded = TailState {
+            offset: lines.len() as u64,
+            ..TailState::default()
+        };
+        assert!(matches!(
+            read_appended(&zst, &mut seeded),
+            ReadResult::NoChange
+        ));
+        assert!(matches!(
+            read_appended(&zst, &mut seeded),
+            ReadResult::NoChange
+        ));
+
+        // Made plain again, the compressed copy still there: a reset.
+        std::fs::write(&plain, lines).unwrap();
+        assert!(matches!(read_appended(&zst, &mut state), ReadResult::Reset));
+        assert_eq!(state.offset, 0);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

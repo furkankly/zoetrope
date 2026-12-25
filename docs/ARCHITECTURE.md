@@ -64,7 +64,10 @@ A provider answers questions about single paths in its own layout (`all_paths`,
 the core assembles sessions, resolves ids, diffs rescans and tails, once. Two
 consequences: the provider is read off a file's content, never its path or
 extension; and any file of a session opens the session, since every format
-seen names the root from every file of it.
+seen names the root from every file of it. Beneath both sits how the bytes are
+stored: a file compressed once finished (Codex's `.jsonl.zst`) is decoded by
+`provider::text`, told by its first bytes too, so no provider sees anything but
+text.
 
 Adding a provider is one directory and no decisions: `src/provider/mod.rs`
 spells out the three files, the primitives, where fixtures go, and the one

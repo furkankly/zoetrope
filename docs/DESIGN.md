@@ -98,6 +98,7 @@ src/
 │   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream enum, open / sweep / assemble (DISCOVERY.md)
 │   ├── harness.rs # (test) the conformance check: fold a fixture in shuffled orders and diff the result against its goldens
 │   ├── env.rs     # what discovery reads off the machine: environment variables and the home directory
+│   ├── text.rs    # beneath every provider: a file's bytes as text, zstd decoded when the first bytes say so (ruzstd, wasm too)
 │   ├── claude/
 │   │   ├── mod.rs       # the Claude provider: Entry → Facts (`facts`, `Record`) and the per-file `Stream`; the tool-summary lexicon
 │   │   ├── wire.rs      # Claude's serde model for JSONL entries + meta.json sidecars
@@ -105,7 +106,7 @@ src/
 │   └── codex/
 │       ├── mod.rs       # the Codex provider: rollout lines → Facts through a `Stream` that learns its thread from its first line
 │       ├── wire.rs      # Codex's serde model: the envelope, `response_item`, `event_msg` and its `item_completed` items
-│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts, the head read that classifies them, the primitives
+│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts plain or compressed (.jsonl.zst), the head read that classifies them, the primitives
 ├── state/
 │   ├── mod.rs     # App: owns the Flow + SessionModel + Timeline + SessionInfo + UI state; handle_ui_event, seek, camera
 │   ├── session.rs # SessionModel: the pure domain model (agents, statuses, tool calls) folded from Facts — knows no format
@@ -118,7 +119,7 @@ src/
 │   ├── live.rs    # live tailing — one poll loop per session, emits UiEvent::Batch
 │   ├── replay.rs  # replay assembly (native): parse all files up front, merge by ts, then keep tailing
 │   ├── item.rs    # portable replay-stream pieces — ReplayItem (a statement + its Timing), dating, and Bundle (the browser's feeder: files as text in, streams kept for appends); IO-free (wasm)
-│   └── bytes.rs   # incremental byte reader: stat / read-appended / split-on-\n / buffer-partial (pure, testable)
+│   └── bytes.rs   # incremental byte reader: stat / read-appended / split-on-\n / buffer-partial (pure, testable); a compressed file read whole, once
 └── ui/
     ├── mod.rs     # draw: canvas + scrubber + status bar; help/info overlays
     ├── nodes.rs   # AgentNode: the agent-card NodeContent (semantic zoom: Card vs Cell)
@@ -214,7 +215,7 @@ pub enum TailRequest { Watch(Target) }                   // switch session; only
 pub enum UiEvent {
     ReplayLoaded { session_id, items: Vec<ReplayItem>, speed, info: SessionInfo }, // bulk hand-off
     Batch { session_id: String, statements: Vec<Statement> }, // per poll tick, one per record read
-    SessionReset { session_id: String },                 // truncation/rotation/auto-switch
+    SessionReset { session_id: String },                 // truncation/rotation/a compressed file made plain/auto-switch
     Error(String),
 }
 pub struct Statement { at: Option<DateTime<Utc>>, facts: Vec<Fact> } // what one record stated, and when it was written

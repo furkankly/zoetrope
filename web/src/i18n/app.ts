@@ -74,6 +74,7 @@ export const en = {
   errNoSessionsIn: 'No sessions in {name}',
   errNoCodexSessions: 'No Codex sessions in that folder.',
   errOpenSession: 'Failed to open session: {error}',
+  errInflate: '{name} is compressed and does not decompress',
   errEngine: 'the engine could not read that',
   errWasm: 'Failed to load the wasm app: {error}',
 
@@ -141,6 +142,7 @@ export const zh: Copy<typeof en> = {
   errNoSessionsIn: '{name} 中没有会话',
   errNoCodexSessions: '该文件夹中没有 Codex 会话。',
   errOpenSession: '打开会话失败：{error}',
+  errInflate: '{name} 已压缩，但无法解压',
   errEngine: '引擎无法读取它',
   errWasm: '加载 wasm 应用失败：{error}',
 

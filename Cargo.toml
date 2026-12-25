@@ -72,6 +72,10 @@ web-time = "1"
 # Display-column measurement for truncation/wrapping (CJK/emoji are 2 columns
 # wide; char counts under-measure them). Already in the tree via ratatui.
 unicode-width = "0.2"
+# zstd decoding, for transcripts an agent compressed once finished (Codex's
+# `.jsonl.zst`). Pure Rust, so the browser build decodes them too; the `zstd`
+# crate binds the C library, which wasm32-unknown-unknown cannot link.
+ruzstd = "0.9.1"
 
 # Native-only (pulled in by the `native` feature).
 crossterm = { version = "0.29", features = ["event-stream"], optional = true }
