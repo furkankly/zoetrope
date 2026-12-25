@@ -198,9 +198,14 @@ fn date_and_sort_inner(items: &mut [ReplayItem], complete: bool) {
 /// tailed file so later appends continue where the load stopped, and states
 /// each whole-read sidecar once.
 ///
-/// The provider is read off the content, never a name: the first file any
-/// provider recognises decides, and files that do not belong to the root's
-/// session are ignored.
+/// The provider is read off the content, never a name: of the providers the
+/// files' first lines suggest, the first that finds a session's root among
+/// them decides, and files that do not belong to the root's session are
+/// ignored. Codex, pi and omp are told by a header of their own and tried
+/// in the order given; Claude Code, which any JSON line with a `type`
+/// suggests, after them. A file another agent writes beside its sessions
+/// reads as Claude Code's: omp's `changes.jsonl`, in a session's folder,
+/// which a drop can hand over before the root.
 pub struct Bundle {
     provider: Provider,
     session: String,
@@ -216,23 +221,33 @@ impl Bundle {
     pub fn load(
         files: &[(&str, &str)],
     ) -> Option<(Bundle, Vec<ReplayItem>, crate::state::SessionInfo)> {
-        let provider = files.iter().find_map(|(_, text)| provider_of(text))?;
-        // The same path handed over twice is one file: the first copy wins.
-        let mut seen_paths = std::collections::HashSet::new();
-        let classified: Vec<(SessionFile, &str)> = files
-            .iter()
-            .filter(|(path, _)| seen_paths.insert(*path))
-            .filter_map(|(path, text)| {
-                provider
-                    .session_file_from(Path::new(path), head_of(text))
-                    .map(|f| (f, *text))
-            })
-            .collect();
-        let root = classified
-            .iter()
-            .find(|(f, _)| f.role == FileRole::Root)?
-            .0
-            .clone();
+        let mut suggested: Vec<Provider> = Vec::new();
+        for p in files.iter().filter_map(|(_, text)| provider_of(text)) {
+            if !suggested.contains(&p) {
+                suggested.push(p);
+            }
+        }
+        suggested.sort_by_key(|p| *p == Provider::Claude);
+        let classify = |provider: Provider| {
+            // The same path handed over twice is one file: the first copy wins.
+            let mut seen_paths = std::collections::HashSet::new();
+            let classified: Vec<(SessionFile, &str)> = files
+                .iter()
+                .filter(|(path, _)| seen_paths.insert(*path))
+                .filter_map(|(path, text)| {
+                    provider
+                        .session_file_from(Path::new(path), head_of(text))
+                        .map(|f| (f, *text))
+                })
+                .collect();
+            let root = classified
+                .iter()
+                .find(|(f, _)| f.role == FileRole::Root)?
+                .0
+                .clone();
+            Some((provider, classified, root))
+        };
+        let (provider, classified, root) = suggested.into_iter().find_map(classify)?;
         let mut bundle = Bundle {
             provider,
             session: root.session.clone(),
@@ -486,7 +501,12 @@ mod tests {
                 .replace(r#""id":"n""#, r#""id":"l""#)
                 .replace(".jsonl", "/Nester.jsonl")
         );
+        // omp's log of the files its agents changed, which reads as Claude
+        // Code's JSON lines, first, as a drop of the session's folder and
+        // its root can hand it over.
+        let changes = r#"{"type":"change","at":1798238884187,"agent":"Nester.Leaf","parent":"Nester","tool":"write","path":"/w/nested.txt","base":null,"edit":[[0,0,["ok"]]],"sum":"irne5pq8rw01"}"#;
         let (bundle, items, _info) = Bundle::load(&[
+            ("s/2026-12-25T21-20-52-768Z_r/changes.jsonl", changes),
             (root_path, root.as_str()),
             (
                 "s/2026-12-25T21-20-52-768Z_r/Nester/Nester.Leaf.jsonl",
