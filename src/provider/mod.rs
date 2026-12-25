@@ -123,7 +123,7 @@ impl Provider {
 pub enum Stream {
     Claude(claude::Stream),
     Codex(codex::Stream),
-    Pi(pi::Stream),
+    Pi(Box<pi::Stream>),
 }
 
 impl Stream {
@@ -439,7 +439,7 @@ impl Provider {
         match self {
             Provider::Claude => Stream::Claude(claude::discovery::stream_for(file)),
             Provider::Codex => Stream::Codex(codex::Stream::new()),
-            Provider::Pi => Stream::Pi(pi::Stream::new()),
+            Provider::Pi => Stream::Pi(Box::new(pi::Stream::for_file(file))),
         }
     }
 

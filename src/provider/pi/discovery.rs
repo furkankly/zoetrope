@@ -15,10 +15,14 @@
 //! pi itself treats only the files directly in a session directory as
 //! sessions: listing, `--continue` and `/resume` read one level and never
 //! deeper (`listSessionsFromDir`, `findMostRecentSession`). Extensions that
-//! keep a file of their own for a spawned agent put it in a folder under its
-//! session for that reason, out of pi's sight. So a file is a session's root
-//! when it is not inside the folder of another session; whatever is, belongs
-//! to that session.
+//! keep a file of their own for a spawned agent put it in a folder named
+//! after the session that spawned it, beside that session's file, for that
+//! reason: out of pi's sight. pi has no agents of its own; every extension
+//! that writes them as session files does this, by the stem of the file
+//! (`pi-subagents`, `@gotgenes/pi-subagents`) or by the session's id
+//! (`@tintinweb/pi-subagents`). So a file is a session's root when it is not
+//! inside the folder of another session; whatever is, is an agent of that
+//! session, and its own header says which agent spawned it.
 //!
 //! The file's first line, its header, names the session and its working
 //! directory. Identity comes from there, never from the name.
@@ -30,6 +34,7 @@ use super::wire::{Header, parse_header};
 use crate::provider::env::{Env, System, distinct};
 use crate::provider::text;
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
+use crate::state::session::MAIN_ID;
 
 /// The session directories to look in: the one pi would write to here, then
 /// those listed in `ZOE_PI_SESSION_DIRS`, for sessions written under another
@@ -87,12 +92,31 @@ fn id_of_stem(stem: &str) -> Option<&str> {
     (shaped && !id.is_empty()).then_some(id)
 }
 
-/// The folder of a session that `path` sits inside, and that session's id:
-/// a folder named for a session's file, `<ts>_<id>`. The outermost one, so
-/// an agent's own agents belong to the session too. `None` for a file that
-/// is in no session's folder. Stops at pi's folder for a working directory,
-/// `--<cwd>--`: nothing above it is a session's.
+/// Whether a name is a uuid, as pi names a session unless told otherwise.
+fn is_uuid(name: &str) -> bool {
+    name.len() == 36
+        && name.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// The session a folder is named after: `<ts>_<id>`, its file's stem, or
+/// the bare id when that is a uuid.
+fn id_of_folder(name: &str) -> Option<&str> {
+    id_of_stem(name).or_else(|| is_uuid(name).then_some(name))
+}
+
+/// The folder of a session that `path` sits inside, and that session's id.
+/// The outermost one, so an agent's own agents belong to the session too.
+/// `None` for a file that is in no session's folder. Stops at pi's folder
+/// for a working directory, `--<cwd>--`, and at a session directory zoe
+/// looks in: nothing above either is a session's.
 pub fn session_folder(path: &Path) -> Option<(&Path, &str)> {
+    session_folder_below(path, &homes())
+}
+
+fn session_folder_below<'a>(path: &'a Path, stops: &[PathBuf]) -> Option<(&'a Path, &'a str)> {
     let mut found = None;
     for dir in path.ancestors().skip(1) {
         let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
@@ -101,11 +125,148 @@ pub fn session_folder(path: &Path) -> Option<(&Path, &str)> {
         if name.len() > 4 && name.starts_with("--") && name.ends_with("--") {
             break;
         }
-        if let Some(id) = id_of_stem(name) {
+        if stops.iter().any(|s| s == dir) {
+            break;
+        }
+        if let Some(id) = id_of_folder(name) {
             found = Some((dir, id));
         }
     }
     found
+}
+
+/// The agent a file of a session is the transcript of: its path inside the
+/// session's folder, without `.jsonl`, `/`-separated. The same name comes
+/// out of the paths other files record for it, so a parent and its child
+/// agree on it without reading each other.
+pub fn agent_of(path: &Path) -> Option<String> {
+    let (folder, _) = session_folder(path)?;
+    let rel = path.strip_prefix(folder).ok()?.with_extension("");
+    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// The agent a path recorded in a session names: the main agent for the
+/// session's root file, else the agent whose file it is, as [`agent_of`]
+/// names it from the part after the session's folder. `names` are what that
+/// folder can be called, the root's stem and the session's id; `root` is the
+/// session's id. `None` for a path outside the session, or not to a session
+/// file. Either separator: a
+/// session written on Windows may be read elsewhere.
+pub fn agent_at(named: &str, names: &[&str], root: &str) -> Option<String> {
+    let parts: Vec<&str> = named.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let (last, _) = parts.split_last()?;
+    let stem = last.strip_suffix(".jsonl")?;
+    if let Some(at) = parts.iter().rposition(|p| names.contains(p))
+        && at + 1 < parts.len()
+    {
+        let tail = parts[at + 1..].join("/");
+        return Some(tail.strip_suffix(".jsonl").unwrap_or(&tail).to_string());
+    }
+    (names.contains(&stem) || id_of_stem(stem) == Some(root)).then(|| MAIN_ID.to_string())
+}
+
+/// The agent that spawned the agent whose file is at `path`, in `folder`,
+/// the folder of session `root`, as its header records it: `parentSession`,
+/// the path of the spawner's file (`/fork`'s field, which extensions reuse)
+/// or its bare id. The main agent when the header names the session itself,
+/// names nothing, or names something outside the session.
+fn parent_of(path: &Path, folder: &Path, root: &str, header: &Header) -> String {
+    let main = || MAIN_ID.to_string();
+    let Some(named) = header.parent_session.as_deref().map(str::trim) else {
+        return main();
+    };
+    if named.is_empty() || named == root {
+        return main();
+    }
+    let folder_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if named.contains(['/', '\\']) || named.ends_with(".jsonl") {
+        return agent_at(named, &[folder_name, root], root).unwrap_or_else(main);
+    }
+    // A bare id: the folder named after it, above this file.
+    path.ancestors()
+        .skip(1)
+        .take_while(|d| *d != folder)
+        .find(|d| {
+            d.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(id_of_folder)
+                == Some(named)
+        })
+        .and_then(|d| d.strip_prefix(folder).ok())
+        .map(|rel| {
+            rel.iter()
+                .filter_map(|c| c.to_str())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_else(main)
+}
+
+/// What the folder of the session `file` belongs to can be called: the
+/// root's stem and the session's id. From any file of the session.
+pub fn folder_names(file: &SessionFile) -> Vec<String> {
+    let mut names = Vec::new();
+    match session_folder(&file.path) {
+        Some((folder, _)) => names.extend(
+            folder
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned),
+        ),
+        None => names.extend(
+            file.path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned),
+        ),
+    }
+    names.push(file.session.clone());
+    names
+}
+
+/// The root file of the session whose folder is `folder`: the file of that
+/// stem beside it, or the one named for that id.
+fn root_file_of(folder: &Path, id: &str) -> Option<PathBuf> {
+    let name = folder.file_name()?.to_str()?;
+    let parent = folder.parent()?;
+    if id_of_stem(name).is_some() {
+        return Some(parent.join(format!("{name}.jsonl")));
+    }
+    let suffix = format!("_{id}.jsonl");
+    let mut hits: Vec<PathBuf> = std::fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(&suffix) && id_of_stem(&n[..n.len() - 6]).is_some())
+        })
+        .collect();
+    hits.sort();
+    hits.pop()
+}
+
+/// Every session file in a session's folder, at any depth.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut dirs = vec![folder.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if is_session_file_name(&path) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Read a file's header: its first line, when it is one.
@@ -195,15 +356,21 @@ pub fn classify_head(path: &Path, head: &str, modified: SystemTime) -> Option<Se
 
 fn classify(path: &Path, header: &Header, modified: SystemTime) -> Option<SessionFile> {
     let id = header.id.clone()?;
-    // A file in another session's folder is that session's. Not read yet.
-    if session_folder(path).is_some() {
-        return None;
-    }
+    // A file in another session's folder is an agent of that session.
+    let (session, role) = match session_folder(path) {
+        Some((folder, root)) => (
+            root.to_string(),
+            FileRole::Agent {
+                parent: parent_of(path, folder, root, header),
+            },
+        ),
+        None => (id, FileRole::Root),
+    };
     Some(SessionFile {
         provider: Provider::Pi,
         path: path.to_path_buf(),
-        session: id,
-        role: FileRole::Root,
+        session,
+        role,
         read: ReadMode::Tail,
         project_key: header.cwd.clone().unwrap_or_default(),
         modified,
@@ -217,10 +384,24 @@ pub fn store_of(path: &Path) -> PathBuf {
     anchor.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
-/// Where the rest of a file's session can be. A session read so far is its
-/// root file alone.
-pub fn related_paths(_file: &SessionFile) -> Vec<PathBuf> {
-    Vec::new()
+/// Where the rest of a file's session can be: its root file, and every
+/// session file in the folders named after it, at any depth.
+pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
+    let root = match session_folder(&file.path) {
+        Some((folder, id)) => root_file_of(folder, id),
+        None => Some(file.path.clone()),
+    };
+    let Some(root) = root else {
+        return Vec::new();
+    };
+    let mut folders = vec![root.with_extension("")];
+    if is_uuid(&file.session)
+        && let Some(parent) = root.parent()
+    {
+        folders.push(parent.join(&file.session));
+    }
+    let found: Vec<PathBuf> = folders.iter().flat_map(|f| files_in(f)).collect();
+    std::iter::once(root).chain(found).collect()
 }
 
 /// pi records the working directory as it resolved it.
@@ -331,6 +512,156 @@ mod tests {
         assert!(
             classify_head(&path.with_extension("json"), head, SystemTime::UNIX_EPOCH).is_none()
         );
+    }
+
+    const STEM: &str = "2026-12-25T17-27-14-897Z_01a2ae3e-18d0-7058-a7c1-442ec824f456";
+    const ROOT_ID: &str = "01a2ae3e-18d0-7058-a7c1-442ec824f456";
+
+    /// A recorded path names an agent by where it is in the session's
+    /// folder, wherever the session was when it was recorded.
+    #[test]
+    fn a_recorded_path_names_an_agent() {
+        let names = [STEM, ROOT_ID];
+        let at = |p: &str| agent_at(p, &names, ROOT_ID);
+        assert_eq!(
+            at(&format!("/old/--w-p--/{STEM}.jsonl")).as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            at(&format!("/old/--w-p--/{STEM}/r1/run-0/session.jsonl")).as_deref(),
+            Some("r1/run-0/session")
+        );
+        // Named by the session's id (tintinweb), on Windows.
+        assert_eq!(
+            at(&format!(
+                r"C:\s\--w-p--\{ROOT_ID}\2026-12-25T18-00-00-000Z_c.jsonl"
+            ))
+            .as_deref(),
+            Some("2026-12-25T18-00-00-000Z_c")
+        );
+        // The root's file in a folder named by id: its stem names the session.
+        assert_eq!(
+            at(&format!(
+                "/old/--w-p--/2026-12-25T17-27-14-897Z_{ROOT_ID}.jsonl"
+            ))
+            .as_deref(),
+            Some("main")
+        );
+        // Not a session file, or outside the session.
+        assert_eq!(at(&format!("/tmp/x/{ROOT_ID}/tasks/a.output")), None);
+        assert_eq!(
+            at("/old/--w-p--/2026-12-25T18-00-00-000Z_other.jsonl"),
+            None
+        );
+    }
+
+    fn head(parent: Option<&str>) -> String {
+        let parent = parent.map_or(String::new(), |p| format!(",\"parentSession\":{p:?}"));
+        format!(
+            r#"{{"type":"session","version":3,"id":"child","timestamp":"2026-12-25T18:00:00.000Z","cwd":"/w/p"{parent}}}"#
+        )
+    }
+
+    /// A file in a session's folder is an agent of that session, spawned by
+    /// whoever its header names.
+    #[test]
+    fn an_agents_file_names_its_spawner() {
+        let parent = |path: &str, named: Option<&str>| {
+            let f = classify_head(Path::new(path), &head(named), SystemTime::UNIX_EPOCH).unwrap();
+            assert_eq!(f.session, ROOT_ID);
+            match f.role {
+                FileRole::Agent { parent } => parent,
+                r => panic!("{r:?}"),
+            }
+        };
+        let child = format!("/h/--w-p--/{STEM}/r2/run-0/session.jsonl");
+        // pi-subagents: the spawner's file, the root's or another agent's.
+        assert_eq!(
+            parent(&child, Some(&format!("/else/--w-p--/{STEM}.jsonl"))),
+            "main"
+        );
+        assert_eq!(
+            parent(
+                &child,
+                Some(&format!("/else/--w-p--/{STEM}/r1/run-0/session.jsonl"))
+            ),
+            "r1/run-0/session"
+        );
+        // gotgenes: the spawner's bare id, the root's or the folder above.
+        let nested = format!(
+            "/h/--w-p--/{STEM}/tasks/2026-12-25T18-00-00-000Z_c1/tasks/2026-12-25T18-01-00-000Z_c2.jsonl"
+        );
+        assert_eq!(parent(&nested, Some(ROOT_ID)), "main");
+        assert_eq!(
+            parent(&nested, Some("c1")),
+            "tasks/2026-12-25T18-00-00-000Z_c1"
+        );
+        // Named by nothing, or by a file elsewhere: the main agent.
+        assert_eq!(parent(&child, None), "main");
+        assert_eq!(
+            parent(&child, Some("/else/2026-12-25T18-00-00-000Z_x.jsonl")),
+            "main"
+        );
+        // tintinweb: the folder is named by the session's id.
+        let by_id = format!("/h/--w-p--/{ROOT_ID}/2026-12-25T18-00-00-000Z_c.jsonl");
+        assert_eq!(
+            parent(
+                &by_id,
+                Some(&format!(
+                    "/else/--w-p--/2026-12-25T17-27-14-897Z_{ROOT_ID}.jsonl"
+                ))
+            ),
+            "main"
+        );
+        assert_eq!(
+            agent_of(Path::new(&by_id)).as_deref(),
+            Some("2026-12-25T18-00-00-000Z_c")
+        );
+    }
+
+    /// Nothing above a session directory zoe looks in is a session's folder,
+    /// however it is named.
+    #[test]
+    fn the_walk_stops_at_a_session_directory() {
+        let path = format!("/tmp/{ROOT_ID}/sessions/2026-12-25T18-00-00-000Z_b.jsonl");
+        assert!(session_folder_below(Path::new(&path), &[]).is_some());
+        let stops = [PathBuf::from(format!("/tmp/{ROOT_ID}/sessions"))];
+        assert_eq!(session_folder_below(Path::new(&path), &stops), None);
+    }
+
+    /// From any file of a session: its root, and every file in the folders
+    /// named after it.
+    #[test]
+    fn a_session_is_its_root_and_its_folders() {
+        let dir = crate::provider::env::scratch("pi-related");
+        let cwd = dir.join("--w-p--");
+        let write = |rel: &str| {
+            let p = cwd.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, head(None) + "\n").unwrap();
+            p
+        };
+        let root = write(&format!("{STEM}.jsonl"));
+        std::fs::write(
+            &root,
+            head(None).replace("\"child\"", &format!("{ROOT_ID:?}")) + "\n",
+        )
+        .unwrap();
+        let fresh = write(&format!("{STEM}/r1/run-0/session.jsonl"));
+        let fork = write(&format!("{STEM}/forks/r2/2026-12-25T18-00-00-000Z_f.jsonl"));
+        let by_id = write(&format!("{ROOT_ID}/2026-12-25T18-00-00-000Z_t.jsonl"));
+        let other = write("2026-12-25T19-00-00-000Z_other.jsonl");
+        let mut want = vec![root.clone(), fresh.clone(), fork.clone(), by_id.clone()];
+        want.sort();
+        for from in [&root, &fresh, &by_id] {
+            let f = session_file(from).unwrap();
+            assert_eq!(f.session, ROOT_ID, "{from:?}");
+            let mut got = related_paths(&f);
+            got.sort();
+            assert_eq!(got, want, "from {from:?}");
+        }
+        assert!(session_file(&other).is_some_and(|f| f.role == FileRole::Root));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Sessions in pi's folders and in a `--session-dir` are found; an id

@@ -2,7 +2,8 @@
 //!
 //! One file is one agent's transcript, and every entry in it is by that
 //! agent. The root's file is the main agent; the header on its first line
-//! names the session.
+//! names the session. A file in the session's folder is a spawned agent's
+//! (see `discovery`), named by where it sits.
 //!
 //! What this module knows that the model must not:
 //!
@@ -15,7 +16,18 @@
 //! - a `system` message is the prompt pi sends, written by the harness, not
 //!   anything the agent did;
 //! - `custom` entries, `label`s and `usage` records are what extensions and
-//!   the interface keep beside the conversation, not the conversation.
+//!   the interface keep beside the conversation, not the conversation;
+//! - an agent's file that was forked from another starts with a copy of that
+//!   conversation, every entry with its first time, before its own header's
+//!   (`SessionManager.forkFrom`): what the agent was given, not what it did;
+//! - a `user` message in an agent's file is what the spawner sent it, not
+//!   anything a person typed: its first is the agent's task;
+//! - `pi-subagents`, the extension most sessions with agents use, records
+//!   each agent it ran by the agent's session file: in its tool result's
+//!   `details.results[]` for one run in the foreground, with its exit code,
+//!   and in a `subagent-notify` message's `details.runs[]` for one that ran
+//!   in the background, with how it ended. That file names the agent, so the
+//!   call that spawned it and its end are stated as recorded.
 //!
 //! The entries form a tree through `parentId`: a rewind or `/tree` leaves
 //! the branch it left in the file. Every entry is read, in the order it was
@@ -27,21 +39,77 @@ pub mod wire;
 
 use serde_json::Value;
 
-use crate::fact::{AgentKind, Fact, FactKind, Outcome, Statement};
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+
+use crate::fact::{AgentKind, AgentStatus, Fact, FactKind, Outcome, Statement};
 use crate::provider::summary::{short_path, truncate_summary};
+use crate::provider::{FileRole, SessionFile};
 use crate::state::session::MAIN_ID;
-use wire::{Body, Header, Line, Message, ToolCall, parse_line};
+use wire::{Body, Header, Line, Message, Run, RunEnd, ToolCall, parse_line};
 
 /// One session file being read.
 #[derive(Debug, Clone, Default)]
 pub struct Stream {
     /// For relativising paths in summaries, from the header.
     cwd: Option<String>,
+    /// Whose file this is, when it is not the main agent's.
+    spawned: Option<Spawned>,
+    /// What the session's folder can be called, and the session's id: how
+    /// a recorded path names one of its agents.
+    names: Vec<String>,
+    root: String,
+    /// When each call began, for the spawns its result reveals.
+    started: HashMap<String, Option<DateTime<Utc>>>,
+    /// The agents this file's agent ran, by the extension's own id, and the
+    /// calls whose results named them by it.
+    ids: HashMap<String, String>,
+    calls: HashMap<String, String>,
+    /// Agents whose spawning call is stated, and the calls stated as spawns.
+    linked: HashSet<String>,
+    spawns: HashSet<String>,
+    /// The time of the line being read.
+    at: Option<DateTime<Utc>>,
+}
+
+/// A spawned agent's file: who it is, who spawned it, and what it has said.
+#[derive(Debug, Clone)]
+struct Spawned {
+    agent: String,
+    parent: String,
+    /// When its header was written; entries before it were copied in.
+    since: Option<DateTime<Utc>>,
+    tasked: bool,
 }
 
 impl Stream {
     pub fn new() -> Self {
         Stream::default()
+    }
+
+    /// The stream for one file of a session: the main agent's for its root,
+    /// else the agent's whose transcript it is.
+    pub fn for_file(file: &SessionFile) -> Self {
+        let spawned = match &file.role {
+            FileRole::Agent { parent } => discovery::agent_of(&file.path).map(|agent| Spawned {
+                agent,
+                parent: parent.clone(),
+                since: None,
+                tasked: false,
+            }),
+            _ => None,
+        };
+        Stream {
+            spawned,
+            names: discovery::folder_names(file),
+            root: file.session.clone(),
+            ..Stream::default()
+        }
+    }
+
+    fn owner(&self) -> &str {
+        self.spawned.as_ref().map_or(MAIN_ID, |s| s.agent.as_str())
     }
 
     /// Parse one line and state what it says. `None` for a blank or
@@ -54,9 +122,16 @@ impl Stream {
     /// State what an already-parsed line says.
     pub fn push_line(&mut self, line: &Line) -> Option<Statement> {
         let ts = line.timestamp;
+        if let (Some(since), Some(at)) = (self.spawned.as_ref().and_then(|s| s.since), ts)
+            && at < since
+            && !matches!(line.body, Body::Session(_))
+        {
+            return None;
+        }
+        self.at = ts;
         let mut facts = match &line.body {
             Body::Session(header) => self.header(header),
-            body => self.facts(MAIN_ID, body),
+            body => self.facts(body),
         };
         if facts.is_empty() {
             return None;
@@ -69,9 +144,25 @@ impl Stream {
         Some(Statement { at: ts, facts })
     }
 
-    /// The header: the main agent, and where the session ran.
+    /// The header: the main agent, and where the session ran; or the agent
+    /// whose file this is.
     fn header(&mut self, header: &Header) -> Vec<Fact> {
         self.cwd = header.cwd.clone();
+        if let Some(s) = &mut self.spawned {
+            s.since = header.timestamp;
+            return vec![Fact {
+                agent: Some(s.agent.clone()),
+                ts: header.timestamp,
+                kind: FactKind::Agent {
+                    kind: AgentKind::Subagent,
+                    parent: Some(s.parent.clone()),
+                    agent_type: None,
+                    description: None,
+                    spawned_by: None,
+                    interactive: false,
+                },
+            }];
+        }
         let mut out = vec![Fact {
             agent: Some(MAIN_ID.to_string()),
             ts: header.timestamp,
@@ -90,8 +181,10 @@ impl Stream {
         out
     }
 
-    /// Facts stated by one entry of `owner`'s transcript.
-    fn facts(&self, owner: &str, body: &Body) -> Vec<Fact> {
+    /// Facts stated by one entry of this file's agent.
+    fn facts(&mut self, body: &Body) -> Vec<Fact> {
+        let owner = self.owner().to_string();
+        let owner = owner.as_str();
         let by = |kind| Fact {
             agent: Some(owner.to_string()),
             ts: None,
@@ -106,12 +199,16 @@ impl Stream {
                 }
             }
             Body::ThinkingLevelChange { level } => {
-                if let Some(level) = level {
+                if let Some(level) = level.as_ref().filter(|_| self.spawned.is_none()) {
                     out.push(session_row("thinking", level));
                 }
             }
             Body::SessionInfo { name } => {
-                if let Some(name) = name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                // An agent's file is named by the extension, for its own
+                // listing; its task says more.
+                if let Some(name) = name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+                    && self.spawned.is_none()
+                {
                     out.push(meta(FactKind::Title(name.to_string())));
                 }
             }
@@ -119,18 +216,36 @@ impl Stream {
                 out.push(meta(FactKind::Tally("compactions".into())));
                 out.push(by(FactKind::Activity));
             }
-            Body::BranchSummary | Body::ContextEdit | Body::CustomMessage => {
+            Body::CustomMessage {
+                custom_type,
+                details,
+            } => {
+                if let Some(details) = details {
+                    let runs = wire::notified_runs(custom_type.as_deref(), details);
+                    self.runs(owner, None, runs, &mut out);
+                }
+                out.push(by(FactKind::Activity));
+            }
+            Body::BranchSummary | Body::ContextEdit => {
                 out.push(by(FactKind::Activity));
             }
             // Written beside the conversation, by extensions or the
             // interface: nothing the agent did.
+            Body::Custom { custom_type, data } => {
+                if let Some(run) = data
+                    .as_ref()
+                    .and_then(|d| wire::recorded_run(custom_type.as_deref(), d))
+                {
+                    self.runs(owner, None, vec![run], &mut out);
+                }
+            }
             Body::Session(_) | Body::Other(_) => {}
         }
         out
     }
 
     /// Facts stated by one message.
-    fn message(&self, owner: &str, m: &Message, out: &mut Vec<Fact>) {
+    fn message(&mut self, owner: &str, m: &Message, out: &mut Vec<Fact>) {
         let by = |kind| Fact {
             agent: Some(owner.to_string()),
             ts: None,
@@ -139,11 +254,17 @@ impl Stream {
         match m.role.as_deref() {
             Some("user") => {
                 let text = m.content.text();
-                let text = text.trim_end();
-                if !text.trim().is_empty() {
-                    out.push(by(FactKind::Prompt(text.to_string())));
-                } else {
-                    out.push(by(FactKind::Activity));
+                match &mut self.spawned {
+                    _ if text.trim().is_empty() => {}
+                    None => out.push(by(FactKind::Prompt(text.trim_end().to_string()))),
+                    Some(s) if !s.tasked => {
+                        s.tasked = true;
+                        out.push(by(FactKind::Label {
+                            agent_type: None,
+                            description: Some(truncate_summary(text.trim())),
+                        }));
+                    }
+                    Some(_) => {}
                 }
             }
             Some("assistant") => {
@@ -166,6 +287,7 @@ impl Stream {
                     _ => {
                         for call in m.content.tool_calls() {
                             let Some(id) = &call.id else { continue };
+                            self.started.insert(id.clone(), self.at);
                             let name = call.name.clone().unwrap_or_default();
                             out.push(by(FactKind::ToolStart {
                                 call: id.clone(),
@@ -189,6 +311,13 @@ impl Stream {
                         outcome: if is_error { Outcome::Err } else { Outcome::Ok },
                     }));
                 }
+                if let (Some(details), Some(call)) = (&m.details, &m.tool_call_id) {
+                    let runs = wire::results_runs(details);
+                    self.runs(owner, Some(call), runs, out);
+                    if let Some(id) = wire::result_agent_id(details) {
+                        self.named(owner, call, id, out);
+                    }
+                }
             }
             // The prompt and tools the harness sends.
             Some("system") => {}
@@ -201,6 +330,108 @@ impl Stream {
         {
             out.push(by(FactKind::Activity));
         }
+    }
+}
+
+impl Stream {
+    /// What a record of agents' runs states: for a spawning call's result,
+    /// that the call spawned each, and of what kind; for any record, how
+    /// each ended when it says. A run is named by its session file, so one
+    /// whose file is outside this session states nothing.
+    fn runs(&mut self, owner: &str, call: Option<&str>, runs: Vec<Run>, out: &mut Vec<Fact>) {
+        for run in runs {
+            let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+            let Some(agent) = discovery::agent_at(&run.session_file, &names, &self.root)
+                .filter(|a| a != owner && a != MAIN_ID)
+            else {
+                continue;
+            };
+            // The call that spawned it: this one, or the one whose result
+            // named it by the extension's id, whichever was read first.
+            let spawner = call.map(str::to_owned).or_else(|| {
+                let id = run.id.as_ref()?;
+                self.ids.insert(id.clone(), agent.clone());
+                self.calls.get(id).cloned()
+            });
+            let linked =
+                spawner.is_some_and(|c| self.link(owner, &c, &agent, run.agent.clone(), out));
+            if !linked && run.agent.is_some() {
+                out.push(about(
+                    &agent,
+                    FactKind::Label {
+                        agent_type: run.agent.clone(),
+                        description: None,
+                    },
+                ));
+            }
+            if let Some(end) = run.end {
+                out.push(about(
+                    &agent,
+                    FactKind::Ended(match end {
+                        RunEnd::Completed => AgentStatus::Done,
+                        RunEnd::Failed => AgentStatus::Failed,
+                        RunEnd::Stopped => AgentStatus::Stopped,
+                    }),
+                ));
+            }
+        }
+    }
+
+    /// A call's result names an agent by the extension's own id: the
+    /// agent's run record, read before or after, says which file is its.
+    fn named(&mut self, owner: &str, call: &str, id: &str, out: &mut Vec<Fact>) {
+        self.calls.insert(id.to_string(), call.to_string());
+        if let Some(agent) = self.ids.get(id).cloned() {
+            self.link(owner, call, &agent, None, out);
+        }
+    }
+
+    /// State that `call` spawned `agent`, once per agent: the spawn and the
+    /// join, dated when the call began, where they belong rather than at the
+    /// result. Whether it was stated now.
+    fn link(
+        &mut self,
+        owner: &str,
+        call: &str,
+        agent: &str,
+        kind: Option<String>,
+        out: &mut Vec<Fact>,
+    ) -> bool {
+        if !self.linked.insert(agent.to_string()) {
+            return false;
+        }
+        let began = self.started.get(call).copied().flatten();
+        if self.spawns.insert(call.to_string()) {
+            out.push(Fact {
+                agent: Some(owner.to_string()),
+                ts: began,
+                kind: FactKind::Spawn { call: call.into() },
+            });
+        }
+        out.push(Fact {
+            ts: began,
+            ..about(
+                agent,
+                FactKind::Agent {
+                    kind: AgentKind::Subagent,
+                    parent: Some(owner.to_string()),
+                    agent_type: kind,
+                    description: None,
+                    spawned_by: Some(call.into()),
+                    interactive: false,
+                },
+            )
+        });
+        true
+    }
+}
+
+/// A fact about `agent`, dated by its record.
+fn about(agent: &str, kind: FactKind) -> Fact {
+    Fact {
+        agent: Some(agent.to_string()),
+        ts: None,
+        kind,
     }
 }
 
@@ -292,14 +523,15 @@ mod tests {
             let session = crate::provider::open(&crate::provider::Target::Path(root), None)
                 .unwrap_or_else(|e| panic!("{name}: {e:?}"));
             assert_eq!(session.provider, crate::provider::Provider::Pi);
-            let paths: Vec<std::path::PathBuf> =
-                session.every_file().map(|f| f.path.clone()).collect();
+            // Each file read by its own stream, as zoe reads it: the root's
+            // as the main agent, the rest as the agents they are.
+            let files: Vec<crate::provider::SessionFile> = session.every_file().cloned().collect();
             let streams = move || -> Vec<Vec<Statement>> {
-                paths
+                files
                     .iter()
-                    .map(|path| {
-                        let text = crate::provider::text::read_to_string(path).unwrap();
-                        let mut s = Stream::new();
+                    .map(|file| {
+                        let text = crate::provider::text::read_to_string(&file.path).unwrap();
+                        let mut s = Stream::for_file(file);
                         text.lines().filter_map(|l| s.push(l)).collect()
                     })
                     .collect()
@@ -365,6 +597,179 @@ mod tests {
             ),
             Outcome::Ok
         );
+    }
+
+    const STEM: &str = "2026-12-25T17-27-14-897Z_s";
+
+    fn file(rel: &str, role: FileRole) -> SessionFile {
+        SessionFile {
+            provider: crate::provider::Provider::Pi,
+            path: format!("/h/--w-p--/{rel}").into(),
+            session: "s".into(),
+            role,
+            read: crate::provider::ReadMode::Tail,
+            project_key: "/w/p".into(),
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    fn agents_of(st: &Statement) -> Vec<Option<&str>> {
+        st.facts.iter().map(|f| f.agent.as_deref()).collect()
+    }
+
+    /// An agent's file states the agent, not the session: its spawner from
+    /// discovery, its task as what it is for, and none of what it was
+    /// handed as a fork's copy of its spawner's conversation.
+    #[test]
+    fn an_agents_file_states_the_agent() {
+        let f = file(
+            &format!("{STEM}/r1/run-0/session.jsonl"),
+            FileRole::Agent {
+                parent: "main".into(),
+            },
+        );
+        let mut s = Stream::for_file(&f);
+        let st = s.push(r#"{"type":"session","version":3,"id":"c","timestamp":"2026-12-25T18:00:00.000Z","cwd":"/w/p","parentSession":"/h/--w-p--/x.jsonl"}"#).unwrap();
+        assert_eq!(kinds(&st), ["Agent"]);
+        assert_eq!(agents_of(&st), [Some("r1/run-0/session")]);
+        assert!(matches!(
+            &st.facts[0].kind,
+            FactKind::Agent { kind: AgentKind::Subagent, parent: Some(p), interactive: false, .. } if p == "main"
+        ));
+        // Copied in before its header: not its own.
+        assert!(s.push(r#"{"type":"message","timestamp":"2026-12-25T17:59:00.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"old","name":"read","arguments":{"path":"a"}}],"stopReason":"toolUse"}}"#).is_none());
+        // The extension's name for its listing states nothing; the task does.
+        assert!(s.push(r#"{"type":"session_info","timestamp":"2026-12-25T18:00:00.100Z","name":"subagent-scout-1"}"#).is_none());
+        let task = s.push(r#"{"type":"message","timestamp":"2026-12-25T18:00:00.200Z","message":{"role":"user","content":[{"type":"text","text":"Task: read it"}]}}"#).unwrap();
+        assert!(
+            matches!(&task.facts[0].kind, FactKind::Label { description: Some(d), .. } if d == "Task: read it")
+        );
+        let steer = s.push(r#"{"type":"message","timestamp":"2026-12-25T18:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"also this"}]}}"#).unwrap();
+        assert_eq!(kinds(&steer), ["Activity"]);
+        let call = s.push(r#"{"type":"message","timestamp":"2026-12-25T18:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"a"}}],"stopReason":"toolUse"}}"#).unwrap();
+        assert_eq!(agents_of(&call), [Some("r1/run-0/session")]);
+    }
+
+    const CALL: &str = r#"{"type":"message","timestamp":"2026-12-25T17:28:00.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"subagent","arguments":{}}],"stopReason":"toolUse"}}"#;
+
+    fn spawns(st: &Statement) -> Vec<(String, Option<String>, Option<String>)> {
+        st.facts
+            .iter()
+            .filter_map(|f| match &f.kind {
+                FactKind::Agent {
+                    spawned_by,
+                    agent_type,
+                    ..
+                } => Some((f.agent.clone()?, spawned_by.clone(), agent_type.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `pi-subagents`' result names each agent it ran by its file, wherever
+    /// the session was when it was written: the call spawned them, dated
+    /// when it began, and one that exited non-zero failed.
+    #[test]
+    fn a_result_names_the_agents_its_call_ran() {
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        s.push(HEADER);
+        s.push(CALL);
+        let result = format!(
+            r#"{{"type":"message","timestamp":"2026-12-25T17:29:00.000Z","message":{{"role":"toolResult","toolCallId":"c1","isError":false,"content":[],"details":{{"results":[{{"agent":"scout","sessionFile":"/old/--w-p--/{STEM}/r1/run-0/session.jsonl","exitCode":0}},{{"agent":"worker","sessionFile":"/old/--w-p--/{STEM}/r2/run-0/session.jsonl","exitCode":1}},{{"agent":"x","sessionFile":"/elsewhere/2026-12-25T00-00-00-000Z_o.jsonl","exitCode":0}}]}}}}}}"#
+        );
+        let st = s.push(&result).unwrap();
+        assert_eq!(kinds(&st), ["ToolEnd", "Spawn", "Agent", "Agent", "Ended"]);
+        assert_eq!(
+            spawns(&st),
+            [
+                (
+                    "r1/run-0/session".into(),
+                    Some("c1".into()),
+                    Some("scout".into())
+                ),
+                (
+                    "r2/run-0/session".into(),
+                    Some("c1".into()),
+                    Some("worker".into())
+                ),
+            ]
+        );
+        let began = parse_line(CALL).unwrap().timestamp;
+        assert!(st.facts[1..4].iter().all(|f| f.ts == began));
+        assert!(matches!(
+            st.facts[4].kind,
+            FactKind::Ended(AgentStatus::Failed)
+        ));
+        assert_eq!(st.facts[4].agent.as_deref(), Some("r2/run-0/session"));
+    }
+
+    /// tintinweb and gotgenes name an agent by their own id in the call's
+    /// result, and by its file in a run record; either may be read first.
+    #[test]
+    fn a_record_and_a_result_join_in_either_order() {
+        let result = r#"{"type":"message","timestamp":"2026-12-25T17:29:00.000Z","message":{"role":"toolResult","toolCallId":"c1","isError":false,"content":[],"details":{"agentId":"a1","status":"completed"}}}"#;
+        let record = format!(
+            r#"{{"type":"custom","timestamp":"2026-12-25T17:28:59.000Z","customType":"subagents:record","data":{{"id":"a1","type":"Explore","status":"completed","outputFile":"/old/--w-p--/{STEM}/tasks/2026-12-25T17-28-01-000Z_c.jsonl"}}}}"#
+        );
+        let agent = "tasks/2026-12-25T17-28-01-000Z_c";
+        for first_record in [true, false] {
+            let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+            s.push(HEADER);
+            s.push(CALL);
+            let (a, b) = if first_record {
+                (record.as_str(), result)
+            } else {
+                (result, record.as_str())
+            };
+            let mut facts: Vec<Fact> = s
+                .push(a)
+                .into_iter()
+                .chain(s.push(b))
+                .flat_map(|st| st.facts)
+                .collect();
+            facts.retain(|f| f.agent.as_deref() == Some(agent));
+            let joined: Vec<_> = facts
+                .iter()
+                .filter_map(|f| match &f.kind {
+                    FactKind::Agent { spawned_by, .. } => spawned_by.as_deref(),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(joined, ["c1"], "record first: {first_record}");
+            assert!(
+                facts
+                    .iter()
+                    .any(|f| matches!(f.kind, FactKind::Ended(AgentStatus::Done)))
+            );
+        }
+    }
+
+    /// A background run of `pi-subagents`: launched by a call whose result
+    /// gives only its id, ended by the notice that names its file.
+    #[test]
+    fn a_notice_ends_the_run_its_launch_named() {
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        s.push(HEADER);
+        s.push(CALL);
+        let launch = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:28:01.000Z","message":{"role":"toolResult","toolCallId":"c1","isError":false,"content":[],"details":{"results":[],"asyncId":"r9"}}}"#).unwrap();
+        assert_eq!(kinds(&launch), ["ToolEnd"]);
+        let notice = format!(
+            r#"{{"type":"custom_message","timestamp":"2026-12-25T17:30:00.000Z","customType":"subagent-notify","content":"done","details":{{"runs":[{{"agent":"scout","status":"completed","runId":"r9","sessionLabel":"Session file","sessionValue":"/old/--w-p--/{STEM}/r9/run-0/session.jsonl"}}]}}}}"#
+        );
+        let st = s.push(&notice).unwrap();
+        assert_eq!(kinds(&st), ["Spawn", "Agent", "Ended", "Activity"]);
+        assert_eq!(
+            spawns(&st),
+            [(
+                "r9/run-0/session".into(),
+                Some("c1".into()),
+                Some("scout".into())
+            )]
+        );
+        assert!(matches!(
+            st.facts[2].kind,
+            FactKind::Ended(AgentStatus::Done)
+        ));
     }
 
     /// A failed turn ran nothing: its calls are not stated, so none is left

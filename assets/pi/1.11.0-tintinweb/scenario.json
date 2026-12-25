@@ -1,0 +1,30 @@
+{
+ "agent": "pi",
+ "summary": "@tintinweb/pi-subagents: two foreground agents, one failing a command",
+ "guards": {
+  "subagents": "a session file in the folder named after the root's id is one of its agents",
+  "parents": "each agent's header parentSession names the root's file",
+  "endings": "each run's subagents:record entry says how it ended; no agent is left running"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "pi_packages": [
+  "npm:@tintinweb/pi-subagents@0.27.0"
+ ],
+ "timeout_s": 900,
+ "prompt": "This is a verification run of the Agent tool. Do exactly this, one call at a time, then stop:\n1. Call the Agent tool with subagent_type: \"Explore\", run_in_background: false, description: \"read notes\", prompt: \"Read notes.txt with the read tool and reply with its first line. Do nothing else.\"\n2. Call the Agent tool with subagent_type: \"general-purpose\", run_in_background: false, description: \"failing command\", prompt: \"Run the shell command `cat missing.txt` once with bash. It fails; that is expected, do not retry it. Reply with the error.\"\nDo none of their work yourself. Then reply with one short sentence.",
+ "expect": {
+  "subagents": 2,
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "tools_min": 4,
+  "errors_min": 1
+ },
+ "captured": {
+  "agent_version": "1.11.0",
+  "on": "2026-12-25"
+ }
+}

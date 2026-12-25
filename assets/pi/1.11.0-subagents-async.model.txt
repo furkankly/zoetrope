@@ -1,0 +1,9 @@
+  ◌ [main] pi  (idle) — id=main
+      model: claude-opus-4-8
+      tools: 3 (3✓ 0✗ 0⏳)   tokens: 317
+    ✓ [subagent] scout  (done) — id=cf8f764f-748f-42d4-b3bb-8fdf1bc180d7/run-0/session
+        Task: Run `sleep 8` with bash, then read notes.txt with the read tool and reply with its last line. Do nothing else. --- **Output:** Write your findings to exactly this path: /Users/demo/work/pi-suba…
+        model: claude-opus-4-8
+        tools: 3 (3✓ 0✗ 0⏳)   tokens: 819
+        ↳ prompt: This is a verification run of background subagents. Do exactly this, then stop: 1. Call the subagent tool once with agent: "scout" and task: "Run `sleep 8` with bash, then read notes.txt with the read tool and reply with its last line. Do …
+        ↳ thought: I'll start the background subagent.

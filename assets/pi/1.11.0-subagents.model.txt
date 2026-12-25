@@ -1,0 +1,21 @@
+  ◌ [main] pi  (idle) — id=main
+      model: claude-opus-4-8
+      tools: 3 (3✓ 0✗ 0⏳)   tokens: 430
+    ✓ [subagent] scout  (done) — id=81574471-9b37-4cc3-bf40-fac2e4f1d9bb/run-0/session
+        Task: Read notes.txt with the read tool and reply with its first line. Do nothing else. --- **Output:** Write your findings to exactly this path: /Users/demo/work/pi-subagents.pi-agent/sessions/--Use…
+        model: claude-opus-4-8
+        tools: 2 (2✓ 0✗ 0⏳)   tokens: 584
+        ↳ prompt: This is a verification run of the subagent tool. Do exactly this, then stop: 1. Call the subagent tool once, with async: false and tasks: [{"agent": "scout", "task": "Read notes.txt with the read tool and reply with its first line. Do noth…
+        ↳ thought: Going to follow the instruction as given.
+    ✓ [subagent] delegate  (done) — id=a29d46f5-fdd4-4681-bf8c-22a36598f1c6/run-0/session
+        Task: Run the shell command `cat missing.txt` once with bash. It fails; that is expected, do not retry it. Reply with the error.
+        model: claude-opus-4-8
+        tools: 1 (0✓ 1✗ 0⏳)   tokens: 492
+        ↳ prompt: This is a verification run of the subagent tool. Do exactly this, then stop: 1. Call the subagent tool once, with async: false and tasks: [{"agent": "scout", "task": "Read notes.txt with the read tool and reply with its first line. Do noth…
+        ↳ thought: Going to follow the instruction as given.
+    ✓ [subagent] oracle  (done) — id=forks/7bc56223-f35f-4b7b-bdd6-52c1bffbaf3c/2026-12-25T19-44-54-222Z_01a2aebc-1fce-7407-9de4-80e66773783c
+        Task: You are a delegated subagent running from a fork of the parent session. Treat the inherited conversation as reference-only context, not a live thread to continue. Do not continue or answer prio…
+        model: claude-opus-4-8
+        tools: 0 (0✓ 0✗ 0⏳)   tokens: 33
+        ↳ prompt: This is a verification run of the subagent tool. Do exactly this, then stop: 1. Call the subagent tool once, with async: false and tasks: [{"agent": "scout", "task": "Read notes.txt with the read tool and reply with its first line. Do noth…
+        ↳ thought: Going to follow the instruction as given.

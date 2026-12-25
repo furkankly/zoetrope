@@ -47,9 +47,18 @@ pub enum Body {
     /// `context_edit`: an earlier entry's content replaced in the context.
     ContextEdit,
     /// `custom_message`: a message an extension put into the conversation.
-    CustomMessage,
-    /// Everything else: `custom` (an extension's own state), `label`,
-    /// `usage`, and any type newer than this model. The type is kept.
+    /// `details` is the extension's own, not sent to the model.
+    CustomMessage {
+        custom_type: Option<String>,
+        details: Option<Value>,
+    },
+    /// `custom`: an extension's own state, kept beside the conversation.
+    Custom {
+        custom_type: Option<String>,
+        data: Option<Value>,
+    },
+    /// Everything else: `label`, `usage`, and any type newer than this
+    /// model. The type is kept.
     Other(String),
 }
 
@@ -90,6 +99,8 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     /// Tool result: whether the tool failed. Always written.
     pub is_error: Option<bool>,
+    /// Tool result: what the tool recorded beside its output, its own shape.
+    pub details: Option<Value>,
 }
 
 /// Message content: a string, or a list of blocks.
@@ -188,6 +199,116 @@ impl Content {
     }
 }
 
+/// A spawned agent's run, as the extension that ran it records it, by the
+/// session file the agent wrote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    /// The extension's own id for the agent, when the record gives one.
+    pub id: Option<String>,
+    pub session_file: String,
+    /// The extension's name for the kind of agent: `scout`, `worker`, ….
+    pub agent: Option<String>,
+    pub end: Option<RunEnd>,
+}
+
+/// How a run ended, when the record says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    Completed,
+    Failed,
+    Stopped,
+}
+
+/// The runs a `pi-subagents` tool result records: `details.results[]`, one
+/// per agent the call ran in the foreground, with the agent's `sessionFile`
+/// and its `exitCode` (`docs/extension-api.md`, 0.91.0: "read the records
+/// the session file already holds"). A zero exit is left unstated: the
+/// call's own end is the agent's.
+pub fn results_runs(details: &Value) -> Vec<Run> {
+    let rows = details.get("results").and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
+        .filter_map(|r| {
+            Some(Run {
+                id: None,
+                session_file: r.get("sessionFile")?.as_str()?.to_string(),
+                agent: r.get("agent").and_then(Value::as_str).map(str::to_owned),
+                end: match r.get("exitCode").and_then(Value::as_i64) {
+                    Some(0) | None => None,
+                    Some(_) => Some(RunEnd::Failed),
+                },
+            })
+        })
+        .collect()
+}
+
+/// The runs a `pi-subagents` completion notice records: a `custom_message`
+/// of type `subagent-notify`, whose `details.runs[]` has each finished
+/// background run's `status`, its `runId` (the launch result's `asyncId`)
+/// and, as `sessionValue`, its session file.
+pub fn notified_runs(custom_type: Option<&str>, details: &Value) -> Vec<Run> {
+    if custom_type != Some("subagent-notify") {
+        return Vec::new();
+    }
+    let rows = details.get("runs").and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let file = r.get("sessionValue")?.as_str()?;
+            Some(Run {
+                id: r.get("runId").and_then(Value::as_str).map(str::to_owned),
+                session_file: file.ends_with(".jsonl").then(|| file.to_string())?,
+                agent: r.get("agent").and_then(Value::as_str).map(str::to_owned),
+                end: match r.get("status").and_then(Value::as_str)? {
+                    "completed" => Some(RunEnd::Completed),
+                    "failed" => Some(RunEnd::Failed),
+                    "stopped" => Some(RunEnd::Stopped),
+                    _ => None,
+                },
+            })
+        })
+        .collect()
+}
+
+/// The run a `subagents:record` entry records: the `custom` entry
+/// `@tintinweb/pi-subagents` and `@gotgenes/pi-subagents` append to the
+/// spawner's file when an agent's run settles (`agent-record-entry.ts`,
+/// 0.27.0; `persisted-record.ts`, 27.0.0). Its `id` is the one the spawning
+/// call's result gives as `details.agentId`; its session file is
+/// `sessionFile` (tintinweb, whose `outputFile` is a text transcript
+/// elsewhere) or `outputFile` (gotgenes: "the run's session JSONL").
+pub fn recorded_run(custom_type: Option<&str>, data: &Value) -> Option<Run> {
+    if custom_type != Some("subagents:record") {
+        return None;
+    }
+    let file = ["sessionFile", "outputFile"]
+        .iter()
+        .filter_map(|k| data.get(*k).and_then(Value::as_str))
+        .find(|f| f.ends_with(".jsonl"))?;
+    Some(Run {
+        id: data.get("id").and_then(Value::as_str).map(str::to_owned),
+        session_file: file.to_string(),
+        agent: data.get("type").and_then(Value::as_str).map(str::to_owned),
+        end: match data.get("status").and_then(Value::as_str)? {
+            "completed" => Some(RunEnd::Completed),
+            "error" => Some(RunEnd::Failed),
+            "aborted" | "stopped" => Some(RunEnd::Stopped),
+            // `queued`, `running`, `steered`: not over.
+            _ => None,
+        },
+    })
+}
+
+/// The agent a spawning call's result names by the extension's own id,
+/// for one that runs on after the call returns or whose file the result
+/// does not give: `details.agentId` (tintinweb, gotgenes), `details.asyncId`
+/// (`pi-subagents`, a background run).
+pub fn result_agent_id(details: &Value) -> Option<&str> {
+    ["agentId", "asyncId"]
+        .iter()
+        .find_map(|k| details.get(*k).and_then(Value::as_str))
+}
+
 /// Parse one line. `None` for a blank line or one that is not a JSON object
 /// with a `type`.
 pub fn parse_line(line: &str) -> Option<Line> {
@@ -222,7 +343,14 @@ pub fn parse_line(line: &str) -> Option<Line> {
         "compaction" => Body::Compaction,
         "branch_summary" => Body::BranchSummary,
         "context_edit" => Body::ContextEdit,
-        "custom_message" => Body::CustomMessage,
+        "custom" => Body::Custom {
+            custom_type: str_field("customType"),
+            data: obj.get("data").cloned(),
+        },
+        "custom_message" => Body::CustomMessage {
+            custom_type: str_field("customType"),
+            details: obj.get("details").cloned(),
+        },
         _ => Body::Other(kind),
     };
     Some(Line { timestamp, body })

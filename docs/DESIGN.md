@@ -108,9 +108,9 @@ src/
 │   │   ├── wire.rs      # Codex's serde model: the envelope, `response_item`, `event_msg` and its `item_completed` items
 │   │   └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts plain or compressed (.jsonl.zst), a rewound thread's later files (`<thread>_<rollout>`), the head read that classifies them, the primitives
 │   └── pi/
-│       ├── mod.rs       # the pi provider: session lines → Facts; the tool-summary lexicon of pi's own tools
+│       ├── mod.rs       # the pi provider: session lines → Facts, per file the main agent's or a spawned agent's; extensions' records of the agents they ran; the tool-summary lexicon of pi's own tools
 │       ├── wire.rs      # pi's serde model: the `session` header, entries by `type`, messages and their content blocks
-│       └── discovery.rs # the ~/.pi/agent/sessions/--<cwd>--/ layout and a --session-dir's flat one, the header read that classifies a file, the primitives
+│       └── discovery.rs # the ~/.pi/agent/sessions/--<cwd>--/ layout and a --session-dir's flat one, a session's folder for its agents' files, the header read that classifies a file, the primitives
 ├── state/
 │   ├── mod.rs     # App: owns the Flow + SessionModel + Timeline + SessionInfo + UI state; handle_ui_event, seek, camera
 │   ├── session.rs # SessionModel: the pure domain model (agents, statuses, tool calls) folded from Facts — knows no format

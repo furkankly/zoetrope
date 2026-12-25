@@ -1,0 +1,28 @@
+{
+ "agent": "pi",
+ "summary": "pi-subagents: a background child the main agent waits for",
+ "guards": {
+  "subagents": "a background child's session file is in the folder named after the root",
+  "endings": "a background run's end is in a subagent-notify message's details.runs[], or in the wait's results; no child is left running"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "pi_packages": [
+  "npm:pi-subagents@0.91.0"
+ ],
+ "timeout_s": 900,
+ "prompt": "This is a verification run of background subagents. Do exactly this, then stop:\n1. Call the subagent tool once with agent: \"scout\" and task: \"Run `sleep 8` with bash, then read notes.txt with the read tool and reply with its last line. Do nothing else.\" Leave async unset, so it runs in the background.\n2. Call subagent_wait for that run, and wait until it has finished.\n3. Write done.txt containing ok.\nDo none of the child's work yourself. Then reply with one short sentence.",
+ "expect": {
+  "subagents": 1,
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "tools_min": 5
+ },
+ "captured": {
+  "agent_version": "1.11.0",
+  "on": "2026-12-25"
+ }
+}
