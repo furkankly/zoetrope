@@ -140,17 +140,34 @@ impl Stream {
 
 /// Which provider wrote this text, from its first record. Content, never a
 /// path or an extension: a Codex line carries a `payload`, a pi file opens
-/// with its `session` header, a Claude line has a `type` at the top level
-/// and nothing else this looks at.
+/// with its `session` header (an omp file with a `title` line, then the
+/// header), a Claude line has a `type` at the top level and nothing else
+/// this looks at.
 pub fn provider_of(head: &str) -> Option<Provider> {
-    let line = head.lines().find(|l| !l.trim().is_empty())?;
-    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let mut lines = head
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok());
+    let v = lines.next()??;
     let obj = v.as_object()?;
     let kind = obj.get("type").and_then(|t| t.as_str());
+    let pi_header = |o: &serde_json::Map<String, serde_json::Value>| {
+        o.get("type").and_then(|t| t.as_str()) == Some("session")
+            && o.contains_key("id")
+            && o.contains_key("cwd")
+    };
     if kind == Some("session_meta") || obj.contains_key("payload") {
         return Some(Provider::Codex);
     }
-    if kind == Some("session") && obj.contains_key("id") && obj.contains_key("cwd") {
+    if pi_header(obj) {
+        return Some(Provider::Pi);
+    }
+    if kind == Some("title")
+        && lines
+            .next()
+            .flatten()
+            .is_some_and(|n| n.as_object().is_some_and(pi_header))
+    {
         return Some(Provider::Pi);
     }
     kind.map(|_| Provider::Claude)
@@ -598,6 +615,10 @@ fn read_head(path: &Path) -> Option<String> {
     let mut line = String::new();
     while reader.read_line(&mut line).ok()? > 0 {
         if !line.trim().is_empty() {
+            // omp's title line: the header is the next.
+            if line.contains(r#""type":"title""#) {
+                reader.read_line(&mut line).ok()?;
+            }
             return Some(line);
         }
         line.clear();
@@ -636,6 +657,20 @@ mod tests {
             provider_of(
                 r#"{"type":"user","uuid":"u","agentId":"a1","message":{"role":"user","content":"x"}}"#
             ),
+            Some(Provider::Claude)
+        );
+        // omp: a title line, then pi's header. A title before anything else
+        // is not pi's.
+        assert_eq!(
+            provider_of(concat!(
+                r#"{"type":"title","v":1,"title":"","pad":" "}"#,
+                "\n",
+                r#"{"type":"session","version":3,"id":"x","timestamp":"2026-12-25T21:20:52.768Z","cwd":"/w"}"#
+            )),
+            Some(Provider::Pi)
+        );
+        assert_eq!(
+            provider_of(r#"{"type":"title","v":1,"title":"","pad":" "}"#),
             Some(Provider::Claude)
         );
         assert_eq!(provider_of(r#"{"agentType":"guide"}"#), None);

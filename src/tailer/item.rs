@@ -332,7 +332,17 @@ impl Bundle {
 
 /// The first non-blank line, for classification.
 fn head_of(text: &str) -> &str {
-    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")
+    // Through the second line after omp's title line: its header is there.
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return "";
+    };
+    let last = match lines.next() {
+        Some(second) if first.contains(r#""type":"title""#) => second,
+        _ => first,
+    };
+    let end = last.as_ptr() as usize - text.as_ptr() as usize + last.len();
+    &text[first.as_ptr() as usize - text.as_ptr() as usize..end]
 }
 
 #[cfg(test)]
@@ -450,6 +460,60 @@ mod tests {
         );
         // Nothing any provider reads: no session.
         assert!(Bundle::load(&[("x.txt", "hello")]).is_none());
+    }
+
+    /// An omp session dropped in the page: every file opens with a title
+    /// line, the header after it; a nested agent's header names its
+    /// spawner's file.
+    #[test]
+    fn bundle_reads_omp_and_its_nested_agents() {
+        let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T21:20:52.768Z","pad":"  "}"#;
+        let root_path = "s/2026-12-25T21-20-52-768Z_r.jsonl";
+        let header = |id: &str, parent: &str| {
+            format!(
+                r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-25T21:20:52.768Z","cwd":"/w"{parent}}}"#
+            )
+        };
+        let child = header(
+            "n",
+            &format!(r#","parentSession":"/h/{root_path}","forkTrigger":"task""#),
+        );
+        let root = format!("{title}\n{}\n", header("r", ""));
+        let nester = format!("{title}\n{child}\n");
+        let leaf = format!(
+            "{title}\n{}\n",
+            child
+                .replace(r#""id":"n""#, r#""id":"l""#)
+                .replace(".jsonl", "/Nester.jsonl")
+        );
+        let (bundle, items, _info) = Bundle::load(&[
+            (root_path, root.as_str()),
+            (
+                "s/2026-12-25T21-20-52-768Z_r/Nester/Nester.Leaf.jsonl",
+                leaf.as_str(),
+            ),
+            ("s/2026-12-25T21-20-52-768Z_r/Nester.jsonl", nester.as_str()),
+        ])
+        .unwrap();
+        assert_eq!(bundle.provider(), Provider::Pi);
+        assert_eq!(bundle.session(), "r");
+        let parent_of = |agent: &str| {
+            items.iter().find_map(|i| {
+                i.facts.iter().find_map(|f| match &f.kind {
+                    FactKind::Agent { parent, .. } if f.agent.as_deref() == Some(agent) => {
+                        parent.clone()
+                    }
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(parent_of("Nester").as_deref(), Some(MAIN_ID));
+        assert_eq!(parent_of("Nester/Nester.Leaf").as_deref(), Some("Nester"));
+        assert_eq!(head_of(&root), root.trim_end());
+        assert_eq!(
+            head_of("{\"type\":\"session\"}\nnext\n"),
+            "{\"type\":\"session\"}"
+        );
     }
 
     #[test]

@@ -24,21 +24,31 @@
 //! inside the folder of another session; whatever is, is an agent of that
 //! session, and its own header says which agent spawned it.
 //!
-//! The file's first line, its header, names the session and its working
-//! directory. Identity comes from there, never from the name.
+//! omp (`@oh-my-pi/pi-coding-agent`) writes the same files in its own
+//! directory, `~/.omp/agent/sessions`, under its own folder names for a
+//! working directory (`-<path below home>`, `-tmp-<path below the temp
+//! directory>`, else `--<cwd>--`). Its `task` tool keeps each agent's file in
+//! the folder named after the spawner's file, by stem, and an agent's own
+//! agents in the folder named after its file: the same rule. (`dirs.ts` of
+//! `@oh-my-pi/pi-utils`, `session/session-paths.ts` and
+//! `session/sub-sessions.ts`, read at 19.8.14.)
+//!
+//! The file's header names the session and its working directory: its first
+//! line, or its second in omp's files, after a title line. Identity comes
+//! from there, never from the name.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::wire::{Header, parse_header};
+use super::wire::{Header, header_of};
 use crate::provider::env::{Env, System, distinct};
 use crate::provider::text;
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 use crate::state::session::MAIN_ID;
 
-/// The session directories to look in: the one pi would write to here, then
-/// those listed in `ZOE_PI_SESSION_DIRS`, for sessions written under another
-/// agent directory or `--session-dir`.
+/// The session directories to look in: the one pi would write to here,
+/// omp's, then those listed in `ZOE_PI_SESSION_DIRS`, for sessions written
+/// under another agent directory or `--session-dir`.
 pub fn homes() -> Vec<PathBuf> {
     homes_in(&System)
 }
@@ -47,8 +57,41 @@ fn homes_in(env: &impl Env) -> Vec<PathBuf> {
     distinct(
         session_dir_in(env)
             .into_iter()
+            .chain(omp_dirs_in(env))
             .chain(env.folders("ZOE_PI_SESSION_DIRS")),
     )
+}
+
+/// omp's session directories: `sessions` in its agent directory,
+/// `~/.omp/agent` (`PI_CONFIG_DIR` renames `.omp`), or in
+/// `$XDG_DATA_HOME/omp` once `omp config init-xdg` moved it there; and the
+/// same for each profile, `~/.omp/profiles/<name>/agent` or
+/// `$XDG_DATA_HOME/omp/profiles/<name>`. A `PI_CODING_AGENT_DIR` moves omp's
+/// agent directory as it moves pi's, and is pi's above.
+fn omp_dirs_in(env: &impl Env) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = env.home() {
+        let name = env
+            .nonempty("PI_CONFIG_DIR")
+            .unwrap_or_else(|| ".omp".into());
+        roots.push((home.join(name), Path::new("agent")));
+    }
+    if let Some(xdg) = env.nonempty("XDG_DATA_HOME") {
+        roots.push((PathBuf::from(xdg).join("omp"), Path::new("")));
+    }
+    let mut out = Vec::new();
+    for (root, agent) in roots {
+        out.push(root.join(agent).join("sessions"));
+        let mut profiles: Vec<PathBuf> = std::fs::read_dir(root.join("profiles"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join(agent).join("sessions"))
+            .collect();
+        profiles.sort();
+        out.extend(profiles);
+    }
+    out
 }
 
 /// pi's session directory, found the way pi finds it: a non-empty
@@ -168,9 +211,9 @@ pub fn agent_at(named: &str, names: &[&str], root: &str) -> Option<String> {
 
 /// The agent that spawned the agent whose file is at `path`, in `folder`,
 /// the folder of session `root`, as its header records it: `parentSession`,
-/// the path of the spawner's file (`/fork`'s field, which extensions reuse)
-/// or its bare id. The main agent when the header names the session itself,
-/// names nothing, or names something outside the session.
+/// the path of the spawner's file (`/fork`'s field, which extensions and
+/// omp reuse) or its bare id. The main agent when the header names the
+/// session itself, names nothing, or names something outside the session.
 fn parent_of(path: &Path, folder: &Path, root: &str, header: &Header) -> String {
     let main = || MAIN_ID.to_string();
     let Some(named) = header.parent_session.as_deref().map(str::trim) else {
@@ -269,12 +312,19 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Read a file's header: its first line, when it is one.
+/// Read a file's header: its first line, or its second after omp's title
+/// line, when it is one.
 pub fn read_header(path: &Path) -> Option<Header> {
     use std::io::BufRead;
-    let mut first = String::new();
-    text::reader(path).ok()?.read_line(&mut first).ok()?;
-    parse_header(&first)
+    let mut reader = text::reader(path).ok()?;
+    let mut head = String::new();
+    reader.read_line(&mut head).ok()?;
+    // The second line only after a title: in pi's files it can be the whole
+    // system prompt.
+    if head.contains(r#""type":"title""#) {
+        reader.read_line(&mut head).ok()?;
+    }
+    header_of(head.lines())
 }
 
 /// Every candidate file in a session directory: the files directly in it
@@ -344,14 +394,13 @@ pub fn session_file(path: &Path) -> Option<SessionFile> {
     classify(path, &header, crate::provider::modified(path))
 }
 
-/// [`session_file`] given the first line already read: the browser's way,
-/// where the page reads the head and hands it over.
+/// [`session_file`] given the head already read: the browser's way, where
+/// the page reads the head and hands it over.
 pub fn classify_head(path: &Path, head: &str, modified: SystemTime) -> Option<SessionFile> {
     if !is_session_file_name(path) {
         return None;
     }
-    let first = head.lines().find(|l| !l.trim().is_empty())?;
-    classify(path, &parse_header(first)?, modified)
+    classify(path, &header_of(head.lines())?, modified)
 }
 
 fn classify(path: &Path, header: &Header, modified: SystemTime) -> Option<SessionFile> {
@@ -446,16 +495,70 @@ mod tests {
     }
 
     #[test]
-    fn zoe_pi_session_dirs_adds_dirs_after_pis_own() {
+    fn zoe_pi_session_dirs_adds_dirs_after_pis_and_omps() {
         let home = Path::new("/home/me");
         let env = Fake::home(home).var("ZOE_PI_SESSION_DIRS", "/a/sessions");
         assert_eq!(
             homes_in(&env),
             vec![
                 home.join(".pi/agent/sessions"),
+                home.join(".omp/agent/sessions"),
                 PathBuf::from("/a/sessions")
             ]
         );
+    }
+
+    /// omp's directory, renamed by `PI_CONFIG_DIR`, its XDG one, and every
+    /// profile's.
+    #[test]
+    fn omps_directories_and_its_profiles() {
+        let home = crate::provider::env::scratch("omp-homes");
+        for p in ["work", "play"] {
+            std::fs::create_dir_all(home.join(".omp/profiles").join(p)).unwrap();
+        }
+        assert_eq!(
+            omp_dirs_in(&Fake::home(&home)),
+            [
+                home.join(".omp/agent/sessions"),
+                home.join(".omp/profiles/play/agent/sessions"),
+                home.join(".omp/profiles/work/agent/sessions"),
+            ]
+        );
+        assert_eq!(
+            omp_dirs_in(
+                &Fake::home("/h")
+                    .var("PI_CONFIG_DIR", ".omp-dev")
+                    .var("XDG_DATA_HOME", "/x")
+            ),
+            [
+                PathBuf::from("/h/.omp-dev/agent/sessions"),
+                PathBuf::from("/x/omp/sessions")
+            ]
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// omp writes a title line before the header; the header is read past it,
+    /// and a pi file's second line is not read at all.
+    #[test]
+    fn a_header_after_omps_title_line() {
+        let dir = crate::provider::env::scratch("omp-title");
+        let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T18:00:00.000Z","pad":"    "}"#;
+        let path = dir.join(format!("{STEM}.jsonl"));
+        std::fs::write(&path, format!("{title}\n{}\n", head(None))).unwrap();
+        assert_eq!(
+            read_header(&path).and_then(|h| h.id).as_deref(),
+            Some("child")
+        );
+        let f = classify_head(
+            &path,
+            &format!("{title}\n{}", head(None)),
+            SystemTime::UNIX_EPOCH,
+        );
+        assert!(f.is_some_and(|f| f.role == FileRole::Root));
+        std::fs::write(&path, format!("{title}\n{title}\n")).unwrap();
+        assert!(read_header(&path).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

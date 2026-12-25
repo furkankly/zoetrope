@@ -27,7 +27,15 @@
 //!   `details.results[]` for one run in the foreground, with its exit code,
 //!   and in a `subagent-notify` message's `details.runs[]` for one that ran
 //!   in the background, with how it ended. That file names the agent, so the
-//!   call that spawned it and its end are stated as recorded.
+//!   call that spawned it and its end are stated as recorded;
+//! - omp, which writes this format and has agents of its own, names each
+//!   agent its `task` tool runs by an id, the stem of the agent's file in
+//!   the folder named after the spawner's: in the call's result, and, since
+//!   the call runs in the background, in a `job_result` record when its
+//!   agents settle, with how each ended. The agent's own file opens with a
+//!   `session_init` that names its kind and the call that spawned it;
+//! - omp's `session_exit` record is written when an agent's session is
+//!   disposed of, minutes after its last turn: not anything it did.
 //!
 //! The entries form a tree through `parentId`: a rewind or `/tree` leaves
 //! the branch it left in the file. Every entry is read, in the order it was
@@ -47,7 +55,7 @@ use crate::fact::{AgentKind, AgentStatus, Fact, FactKind, Outcome, Statement};
 use crate::provider::summary::{short_path, truncate_summary};
 use crate::provider::{FileRole, SessionFile};
 use crate::state::session::MAIN_ID;
-use wire::{Body, Header, Line, Message, Run, RunEnd, ToolCall, parse_line};
+use wire::{Body, Header, Line, Message, Run, RunAt, RunEnd, ToolCall, parse_line};
 
 /// One session file being read.
 #[derive(Debug, Clone, Default)]
@@ -212,6 +220,45 @@ impl Stream {
                     out.push(meta(FactKind::Title(name.to_string())));
                 }
             }
+            Body::Title { title } => {
+                if let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty())
+                    && self.spawned.is_none()
+                {
+                    out.push(meta(FactKind::Title(title.to_string())));
+                }
+            }
+            Body::SessionInit {
+                agent,
+                parent_tool_call_id,
+            } => {
+                if let Some(s) = &mut self.spawned {
+                    out.push(by(FactKind::Agent {
+                        kind: AgentKind::Subagent,
+                        parent: Some(s.parent.clone()),
+                        agent_type: agent.clone(),
+                        description: None,
+                        spawned_by: parent_tool_call_id.clone(),
+                        interactive: false,
+                    }));
+                    // omp sends every agent its assignment inside the same
+                    // template ("Complete assignment thoroughly: # Target …"),
+                    // so its first message tells agents apart by nothing. The
+                    // name its spawner gave it does: the file's stem, after
+                    // the spawner's own name for a nested agent (`Nester.Leaf`).
+                    s.tasked = true;
+                    let stem = s.agent.rsplit('/').next().unwrap_or(&s.agent);
+                    let spawner = s.parent.rsplit('/').next().unwrap_or(&s.parent);
+                    let name = stem
+                        .strip_prefix(spawner)
+                        .and_then(|n| n.strip_prefix('.'))
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(stem);
+                    out.push(by(FactKind::Label {
+                        agent_type: None,
+                        description: Some(name.to_string()),
+                    }));
+                }
+            }
             Body::Compaction => {
                 out.push(meta(FactKind::Tally("compactions".into())));
                 out.push(by(FactKind::Activity));
@@ -232,11 +279,13 @@ impl Stream {
             // Written beside the conversation, by extensions or the
             // interface: nothing the agent did.
             Body::Custom { custom_type, data } => {
-                if let Some(run) = data
-                    .as_ref()
-                    .and_then(|d| wire::recorded_run(custom_type.as_deref(), d))
-                {
+                let Some(data) = data else { return out };
+                if let Some(run) = wire::recorded_run(custom_type.as_deref(), data) {
                     self.runs(owner, None, vec![run], &mut out);
+                }
+                if let Some((call, runs)) = wire::job_runs(custom_type.as_deref(), data) {
+                    let call = call.to_string();
+                    self.runs(owner, Some(&call), runs, &mut out);
                 }
             }
             Body::Session(_) | Body::Other(_) => {}
@@ -312,7 +361,8 @@ impl Stream {
                     }));
                 }
                 if let (Some(details), Some(call)) = (&m.details, &m.tool_call_id) {
-                    let runs = wire::results_runs(details);
+                    let mut runs = wire::results_runs(details);
+                    runs.extend(wire::task_runs(details));
                     self.runs(owner, Some(call), runs, out);
                     if let Some(id) = wire::result_agent_id(details) {
                         self.named(owner, call, id, out);
@@ -341,9 +391,12 @@ impl Stream {
     fn runs(&mut self, owner: &str, call: Option<&str>, runs: Vec<Run>, out: &mut Vec<Fact>) {
         for run in runs {
             let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-            let Some(agent) = discovery::agent_at(&run.session_file, &names, &self.root)
-                .filter(|a| a != owner && a != MAIN_ID)
-            else {
+            let agent = match &run.at {
+                RunAt::File(file) => discovery::agent_at(file, &names, &self.root),
+                RunAt::Child(id) if owner == MAIN_ID => Some(id.clone()),
+                RunAt::Child(id) => Some(format!("{owner}/{id}")),
+            };
+            let Some(agent) = agent.filter(|a| a != owner && a != MAIN_ID) else {
                 continue;
             };
             // The call that spawned it: this one, or the one whose result
@@ -826,5 +879,137 @@ mod tests {
         );
         assert_eq!(s("mystery", r#"{"n":1}"#).as_deref(), Some(r#"{"n":1}"#));
         assert_eq!(s("mystery", "{}"), None);
+    }
+
+    const TITLE: &str =
+        r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T17:27:14.897Z","pad":"   "}"#;
+
+    fn ended(st: &Statement) -> Vec<(String, AgentStatus)> {
+        st.facts
+            .iter()
+            .filter_map(|f| match &f.kind {
+                FactKind::Ended(status) => Some((f.agent.clone()?, *status)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// omp's task call names the agents it runs by id in its result, and
+    /// since they run in the background, says how each ended in a
+    /// `job_result` record once they settle.
+    #[test]
+    fn omp_names_its_agents_by_id_and_ends_them_by_job() {
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        assert!(s.push(TITLE).is_none());
+        s.push(HEADER);
+        s.push(CALL);
+        let result = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:28:01.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"task","isError":false,"content":[],"details":{"projectAgentsDir":null,"results":[],"totalDurationMs":2,"progress":[{"index":0,"id":"ReadNotes","agent":"scout","status":"pending","task":"read"},{"index":1,"id":"CatMissing","agent":"task","status":"pending","task":"cat"}]}}}"#).unwrap();
+        assert_eq!(kinds(&result), ["ToolEnd", "Spawn", "Agent", "Agent"]);
+        assert_eq!(
+            spawns(&result),
+            [
+                ("ReadNotes".into(), Some("c1".into()), Some("scout".into())),
+                ("CatMissing".into(), Some("c1".into()), Some("task".into())),
+            ]
+        );
+        // Dated when the call began, not at its result.
+        assert_eq!(result.facts[1].ts, s.started["c1"]);
+        let job = s.push(r#"{"type":"custom","customType":"job_result","timestamp":"2026-12-25T17:29:00.000Z","data":{"toolCallId":"c1","toolName":"task","result":{"content":[],"details":{"projectAgentsDir":null,"results":[],"progress":[{"index":0,"id":"ReadNotes","agent":"scout","status":"completed"},{"index":1,"id":"CatMissing","agent":"task","status":"aborted"}]}}}}"#).unwrap();
+        assert_eq!(
+            ended(&job),
+            [
+                ("ReadNotes".into(), AgentStatus::Done),
+                ("CatMissing".into(), AgentStatus::Stopped),
+            ]
+        );
+        // Written when the session is disposed of: nothing anyone did.
+        assert!(s.push(r#"{"type":"custom","customType":"session_exit","timestamp":"2026-12-25T17:40:00.000Z","data":{"reason":"dispose","kind":"normal"}}"#).is_none());
+    }
+
+    /// A foreground task call's result lists each agent that finished, with
+    /// its exit; a result without omp's `projectAgentsDir` names nobody by id.
+    #[test]
+    fn omp_results_end_the_agents_they_list() {
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        s.push(HEADER);
+        s.push(CALL);
+        let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:28:30.000Z","message":{"role":"toolResult","toolCallId":"c1","isError":false,"content":[],"details":{"projectAgentsDir":"/w/p/.omp/agents","results":[{"index":0,"id":"A","agent":"task","exitCode":0},{"index":1,"id":"B","agent":"task","exitCode":1},{"index":2,"id":"C","agent":"task","exitCode":0,"aborted":true}]}}}"#).unwrap();
+        assert_eq!(
+            ended(&st),
+            [
+                ("A".into(), AgentStatus::Done),
+                ("B".into(), AgentStatus::Failed),
+                ("C".into(), AgentStatus::Stopped),
+            ]
+        );
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        s.push(HEADER);
+        s.push(CALL);
+        let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:28:30.000Z","message":{"role":"toolResult","toolCallId":"c1","isError":false,"content":[],"details":{"results":[{"id":"A","exitCode":0}]}}}"#).unwrap();
+        assert_eq!(kinds(&st), ["ToolEnd"]);
+    }
+
+    /// An agent's own agents are in the folder named after its file, so an id
+    /// in its records names one below it; and an omp agent's file says which
+    /// call spawned it, and its kind, in its `session_init`.
+    #[test]
+    fn an_omp_agent_names_its_spawning_call_and_its_own_agents() {
+        let f = file(
+            &format!("{STEM}/Nester/Nester.Leaf.jsonl"),
+            FileRole::Agent {
+                parent: "Nester".into(),
+            },
+        );
+        let mut s = Stream::for_file(&f);
+        assert!(s.push(TITLE).is_none());
+        let header = s.push(r#"{"type":"session","version":3,"id":"l","timestamp":"2026-12-25T17:28:02.000Z","cwd":"/w/p","parentSession":"/h/-w-p/2026-12-25T17-27-14-897Z_s/Nester.jsonl","forkTrigger":"task"}"#).unwrap();
+        assert_eq!(agents_of(&header), [Some("Nester/Nester.Leaf")]);
+        let init = s.push(r#"{"type":"session_init","id":"i","parentId":"h","timestamp":"2026-12-25T17:28:02.100Z","systemPrompt":["…"],"task":"write nested.txt","agent":"task","parentToolCallId":"c9"}"#).unwrap();
+        assert_eq!(
+            spawns(&init),
+            [(
+                "Nester/Nester.Leaf".into(),
+                Some("c9".into()),
+                Some("task".into())
+            )]
+        );
+        assert!(matches!(
+            &init.facts[0].kind,
+            FactKind::Agent { parent: Some(p), .. } if p == "Nester"
+        ));
+        // Named as its spawner named it, not by omp's assignment template.
+        assert!(init.facts.iter().any(|f| matches!(
+            &f.kind,
+            FactKind::Label { description: Some(d), .. } if d == "Leaf"
+        )));
+        let task = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:28:02.200Z","message":{"role":"user","content":"Complete assignment thoroughly:\n\n# Target\nnested.txt"}}"#).unwrap();
+        assert_eq!(kinds(&task), ["Activity"]);
+
+        let mut s = Stream::for_file(&file(
+            &format!("{STEM}/Nester.jsonl"),
+            FileRole::Agent {
+                parent: "main".into(),
+            },
+        ));
+        s.push(HEADER);
+        s.push(CALL);
+        let job = s.push(r#"{"type":"custom","customType":"job_result","timestamp":"2026-12-25T17:29:00.000Z","data":{"toolCallId":"c1","result":{"details":{"projectAgentsDir":null,"results":[],"progress":[{"index":0,"id":"Nester.Leaf","agent":"task","status":"failed"}]}}}}"#).unwrap();
+        assert_eq!(spawns(&job)[0].0, "Nester/Nester.Leaf");
+        assert_eq!(
+            ended(&job),
+            [("Nester/Nester.Leaf".into(), AgentStatus::Failed)]
+        );
+    }
+
+    /// omp's title names the root's session; omp's `model_change` names the
+    /// model as `<provider>/<id>`.
+    #[test]
+    fn omp_titles_and_models() {
+        let mut s = Stream::for_file(&file(&format!("{STEM}.jsonl"), FileRole::Root));
+        s.push(HEADER);
+        let st = s.push(r#"{"type":"title_change","id":"t","timestamp":"2026-12-25T17:27:20.000Z","title":"Fix the parser","source":"auto"}"#).unwrap();
+        assert!(matches!(&st.facts[0].kind, FactKind::Title(t) if t == "Fix the parser"));
+        let st = s.push(r#"{"type":"model_change","id":"m","timestamp":"2026-12-25T17:27:21.000Z","model":"anthropic/claude-opus-4-8"}"#).unwrap();
+        assert!(matches!(&st.facts[0].kind, FactKind::Model(m) if m == "claude-opus-4-8"));
     }
 }

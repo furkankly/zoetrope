@@ -1,0 +1,51 @@
+2026-12-25T21:20:52.768+00:00  Agent@main
+2026-12-25T21:20:52.817+00:00  Model@main
+2026-12-25T21:20:52.908+00:00  Prompt@main
+2026-12-25T21:20:56.495+00:00  Agent@ReadNotes
+2026-12-25T21:20:56.504+00:00  Model@ReadNotes
+2026-12-25T21:20:56.511+00:00  Agent@ReadNotes Label@ReadNotes
+2026-12-25T21:20:57.765+00:00  Activity@ReadNotes
+2026-12-25T21:20:57.846+00:00  Agent@CatMissing
+2026-12-25T21:20:57.852+00:00  Model@CatMissing
+2026-12-25T21:20:57.858+00:00  Agent@CatMissing Label@CatMissing
+2026-12-25T21:20:58.220+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T21:20:58.231+00:00  ToolEnd@main Spawn@main Agent@ReadNotes Agent@CatMissing
+2026-12-25T21:20:58.979+00:00  Activity@CatMissing
+2026-12-25T21:20:59.097+00:00  Model@ReadNotes ToolStart@ReadNotes Tokens@ReadNotes
+2026-12-25T21:20:59.121+00:00  ToolEnd@ReadNotes
+2026-12-25T21:20:59.578+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T21:21:00.176+00:00  Model@ReadNotes Reasoning@ReadNotes Tokens@ReadNotes
+2026-12-25T21:21:00.297+00:00  Model@CatMissing ToolStart@CatMissing Tokens@CatMissing
+2026-12-25T21:21:00.376+00:00  ToolEnd@CatMissing
+2026-12-25T21:21:02.235+00:00  Model@CatMissing Reasoning@CatMissing Tokens@CatMissing
+2026-12-25T21:21:02.244+00:00  Label@ReadNotes Ended@ReadNotes Label@CatMissing Ended@CatMissing
+2026-12-25T21:21:02.245+00:00  ToolEnd@main
+2026-12-25T21:21:06.342+00:00  Agent@Nester
+2026-12-25T21:21:06.355+00:00  Model@Nester
+2026-12-25T21:21:06.361+00:00  Agent@Nester Label@Nester
+2026-12-25T21:21:06.517+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T21:21:06.530+00:00  ToolEnd@main Spawn@main Agent@Nester
+2026-12-25T21:21:07.104+00:00  Activity@Nester
+2026-12-25T21:21:07.558+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T21:21:11.155+00:00  Agent@Nester/Nester.Leaf
+2026-12-25T21:21:11.161+00:00  Model@Nester/Nester.Leaf
+2026-12-25T21:21:11.166+00:00  Agent@Nester/Nester.Leaf Label@Nester/Nester.Leaf
+2026-12-25T21:21:11.170+00:00  Activity@Nester/Nester.Leaf
+2026-12-25T21:21:11.325+00:00  Model@Nester Reasoning@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T21:21:11.332+00:00  ToolEnd@Nester Spawn@Nester Agent@Nester/Nester.Leaf
+2026-12-25T21:21:12.484+00:00  Model@Nester Reasoning@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T21:21:12.555+00:00  Model@Nester/Nester.Leaf ToolStart@Nester/Nester.Leaf Tokens@Nester/Nester.Leaf
+2026-12-25T21:21:12.572+00:00  ToolEnd@main
+2026-12-25T21:21:12.585+00:00  ToolEnd@Nester/Nester.Leaf
+2026-12-25T21:21:13.583+00:00  Model@Nester/Nester.Leaf Reasoning@Nester/Nester.Leaf Tokens@Nester/Nester.Leaf
+2026-12-25T21:21:13.592+00:00  Label@Nester/Nester.Leaf Ended@Nester/Nester.Leaf
+2026-12-25T21:21:13.593+00:00  ToolEnd@Nester
+2026-12-25T21:21:13.625+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T21:21:14.941+00:00  Model@Nester ToolStart@Nester Tokens@Nester
+2026-12-25T21:21:14.963+00:00  ToolEnd@Nester
+2026-12-25T21:21:16.568+00:00  Model@Nester Reasoning@Nester Tokens@Nester
+2026-12-25T21:21:16.576+00:00  Label@Nester Ended@Nester
+2026-12-25T21:21:16.578+00:00  ToolEnd@main
+2026-12-25T21:21:18.389+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T21:21:18.404+00:00  ToolEnd@main
+2026-12-25T21:21:20.336+00:00  Model@main Reasoning@main Tokens@main

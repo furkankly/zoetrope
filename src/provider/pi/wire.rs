@@ -9,6 +9,12 @@
 //! `CURRENT_SESSION_VERSION = 3`, read at 1.11.0); the message shapes are
 //! `@earendil-works/pi-ai`'s (`dist/types.d.ts`).
 //!
+//! omp (`@oh-my-pi/pi-coding-agent`, read at 19.8.14) writes the same
+//! format, with a line before the header, `{type:"title", title, pad}`, a
+//! fixed-width slot it rewrites in place, and entries of its own: a spawned
+//! agent's `session_init`, with the agent's kind and the call that spawned
+//! it, and `title_change`.
+//!
 //! Each line is read in two steps, as Codex's are: the envelope first, its
 //! `type` and `timestamp`, then the body by type. A body that does not parse
 //! as its type expects still keeps the line's time, and a type this model
@@ -40,6 +46,14 @@ pub enum Body {
     ThinkingLevelChange { level: Option<String> },
     /// `session_info{name}`: the session's display name, as `/name` sets it.
     SessionInfo { name: Option<String> },
+    /// omp's name for the session: its title line, or a `title_change`.
+    Title { title: Option<String> },
+    /// omp's first entry in a spawned agent's file: what kind of agent it is
+    /// and the call that spawned it.
+    SessionInit {
+        agent: Option<String>,
+        parent_tool_call_id: Option<String>,
+    },
     /// `compaction`: earlier context replaced by a summary.
     Compaction,
     /// `branch_summary`: the summary of a branch the session came back from.
@@ -205,10 +219,20 @@ impl Content {
 pub struct Run {
     /// The extension's own id for the agent, when the record gives one.
     pub id: Option<String>,
-    pub session_file: String,
+    pub at: RunAt,
     /// The extension's name for the kind of agent: `scout`, `worker`, ….
     pub agent: Option<String>,
     pub end: Option<RunEnd>,
+}
+
+/// Which file a run's agent wrote, as the record names it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunAt {
+    /// The file's path.
+    File(String),
+    /// omp's agent id: the stem of the file, in the folder named after the
+    /// file of the agent whose record it is.
+    Child(String),
 }
 
 /// How a run ended, when the record says.
@@ -231,7 +255,7 @@ pub fn results_runs(details: &Value) -> Vec<Run> {
         .filter_map(|r| {
             Some(Run {
                 id: None,
-                session_file: r.get("sessionFile")?.as_str()?.to_string(),
+                at: RunAt::File(r.get("sessionFile")?.as_str()?.to_string()),
                 agent: r.get("agent").and_then(Value::as_str).map(str::to_owned),
                 end: match r.get("exitCode").and_then(Value::as_i64) {
                     Some(0) | None => None,
@@ -257,7 +281,7 @@ pub fn notified_runs(custom_type: Option<&str>, details: &Value) -> Vec<Run> {
             let file = r.get("sessionValue")?.as_str()?;
             Some(Run {
                 id: r.get("runId").and_then(Value::as_str).map(str::to_owned),
-                session_file: file.ends_with(".jsonl").then(|| file.to_string())?,
+                at: RunAt::File(file.ends_with(".jsonl").then(|| file.to_string())?),
                 agent: r.get("agent").and_then(Value::as_str).map(str::to_owned),
                 end: match r.get("status").and_then(Value::as_str)? {
                     "completed" => Some(RunEnd::Completed),
@@ -287,7 +311,7 @@ pub fn recorded_run(custom_type: Option<&str>, data: &Value) -> Option<Run> {
         .find(|f| f.ends_with(".jsonl"))?;
     Some(Run {
         id: data.get("id").and_then(Value::as_str).map(str::to_owned),
-        session_file: file.to_string(),
+        at: RunAt::File(file.to_string()),
         agent: data.get("type").and_then(Value::as_str).map(str::to_owned),
         end: match data.get("status").and_then(Value::as_str)? {
             "completed" => Some(RunEnd::Completed),
@@ -303,6 +327,85 @@ pub fn recorded_run(custom_type: Option<&str>, data: &Value) -> Option<Run> {
 /// for one that runs on after the call returns or whose file the result
 /// does not give: `details.agentId` (tintinweb, gotgenes), `details.asyncId`
 /// (`pi-subagents`, a background run).
+/// The runs omp's task tool records, by agent id: in the call's result
+/// (`TaskToolDetails`, which always carries `projectAgentsDir`, `null` or
+/// not), and in the `job_result` record of a call that ran in the
+/// background, at its end. `results[]` lists each agent that finished, with
+/// its `exitCode` and whether it was `aborted`; `progress[]` each agent the
+/// call runs, `pending`, `running`, `completed`, `failed` or `aborted`
+/// (`@oh-my-pi/pi-wire` `AgentProgress`, 19.8.14). A result without
+/// `projectAgentsDir` is not omp's, and its ids are left alone: they name no
+/// file.
+pub fn task_runs(details: &Value) -> Vec<Run> {
+    if details.get("projectAgentsDir").is_none() {
+        return Vec::new();
+    }
+    let rows = |k: &str| {
+        details
+            .get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let row = |r: &Value, end: Option<RunEnd>| {
+        Some(Run {
+            id: None,
+            at: RunAt::Child(
+                r.get("id")?
+                    .as_str()
+                    .filter(|id| !id.is_empty())?
+                    .to_string(),
+            ),
+            agent: r.get("agent").and_then(Value::as_str).map(str::to_owned),
+            end,
+        })
+    };
+    let finished = rows("results").filter_map(|r| {
+        let failed = r
+            .get("exitCode")
+            .and_then(Value::as_i64)
+            .is_some_and(|c| c != 0)
+            || r.get("error")
+                .and_then(Value::as_str)
+                .is_some_and(|e| !e.is_empty());
+        let end = if r.get("aborted").and_then(Value::as_bool) == Some(true) {
+            RunEnd::Stopped
+        } else if failed {
+            RunEnd::Failed
+        } else {
+            RunEnd::Completed
+        };
+        row(r, Some(end))
+    });
+    let progress = rows("progress").filter_map(|r| {
+        let end = match r.get("status").and_then(Value::as_str) {
+            Some("completed") => Some(RunEnd::Completed),
+            Some("failed") => Some(RunEnd::Failed),
+            Some("aborted") => Some(RunEnd::Stopped),
+            _ => None,
+        };
+        row(r, end)
+    });
+    let mut out: Vec<Run> = finished.collect();
+    for run in progress {
+        if !out.iter().any(|r| r.at == run.at) {
+            out.push(run);
+        }
+    }
+    out
+}
+
+/// The call and the runs of an omp `job_result` record: a call that ran in
+/// the background, its result once its agents settled.
+pub fn job_runs<'a>(custom_type: Option<&str>, data: &'a Value) -> Option<(&'a str, Vec<Run>)> {
+    if custom_type != Some("job_result") {
+        return None;
+    }
+    let call = data.get("toolCallId")?.as_str()?;
+    let details = data.get("result")?.get("details")?;
+    Some((call, task_runs(details)))
+}
+
 pub fn result_agent_id(details: &Value) -> Option<&str> {
     ["agentId", "asyncId"]
         .iter()
@@ -331,14 +434,25 @@ pub fn parse_line(line: &str) -> Option<Line> {
             Some(Ok(m)) => Body::Message(Box::new(m)),
             _ => Body::Other(kind),
         },
+        // omp writes `model`, `<provider>/<id>`.
         "model_change" => Body::ModelChange {
-            model_id: str_field("modelId"),
+            model_id: str_field("modelId").or_else(|| {
+                str_field("model")
+                    .map(|m| m.rsplit_once('/').map_or(m.clone(), |(_, id)| id.into()))
+            }),
         },
         "thinking_level_change" => Body::ThinkingLevelChange {
             level: str_field("thinkingLevel"),
         },
         "session_info" => Body::SessionInfo {
             name: str_field("name"),
+        },
+        "title" | "title_change" => Body::Title {
+            title: str_field("title"),
+        },
+        "session_init" => Body::SessionInit {
+            agent: str_field("agent"),
+            parent_tool_call_id: str_field("parentToolCallId"),
         },
         "compaction" => Body::Compaction,
         "branch_summary" => Body::BranchSummary,
@@ -362,6 +476,16 @@ pub fn parse_header(line: &str) -> Option<Header> {
         Body::Session(h) => Some(h),
         _ => None,
     }
+}
+
+/// The header among a file's first lines: the first, or the second after
+/// omp's title line.
+pub fn header_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Header> {
+    let mut first = lines.by_ref().find(|l| !l.trim().is_empty())?;
+    if matches!(parse_line(first)?.body, Body::Title { .. }) {
+        first = lines.find(|l| !l.trim().is_empty())?;
+    }
+    parse_header(first)
 }
 
 #[cfg(test)]
