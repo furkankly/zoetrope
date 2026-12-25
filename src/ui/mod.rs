@@ -280,7 +280,9 @@ pub(crate) fn compute_scrubber_tally(
 /// The spawn mark on the scrubber strip and in the narration line: the
 /// session's provider's own emblem, in its own colour. Claude's sunburst in
 /// coral, Codex's circled star in green, pi's own letter in blue (pi has no
-/// emblem of its own; the letter is in every font), a plain star in a neutral for a
+/// emblem of its own; the letter is in every font), omega in violet for omp,
+/// pi's fork (a Greek letter beside pi's, for the same reason), a plain star
+/// in a neutral for a
 /// session whose root has not been stated yet. Two columns wide, like the
 /// other marks. Dingbats on purpose: every terminal and the browser's font
 /// atlas render them, the hexagon block is not. The browser's atlas drops the
@@ -291,6 +293,7 @@ fn spawn_mark(provider: Option<crate::provider::Provider>) -> (&'static str, Col
         Some(Provider::Claude) => ("❋ ", Color::Indexed(173)),
         Some(Provider::Codex) => ("❂ ", Color::Indexed(36)),
         Some(Provider::Pi) => ("π ", Color::Indexed(110)),
+        Some(Provider::Omp) => ("ω ", Color::Indexed(140)),
         None => ("✦ ", Color::Indexed(252)),
     }
 }

@@ -479,13 +479,15 @@ pub fn parse_header(line: &str) -> Option<Header> {
 }
 
 /// The header among a file's first lines: the first, or the second after
-/// omp's title line.
-pub fn header_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Header> {
+/// omp's title line; and whether that line came first, which only omp
+/// writes.
+pub fn header_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<(Header, bool)> {
     let mut first = lines.by_ref().find(|l| !l.trim().is_empty())?;
-    if matches!(parse_line(first)?.body, Body::Title { .. }) {
+    let titled = matches!(parse_line(first)?.body, Body::Title { .. });
+    if titled {
         first = lines.find(|l| !l.trim().is_empty())?;
     }
-    parse_header(first)
+    Some((parse_header(first)?, titled))
 }
 
 #[cfg(test)]

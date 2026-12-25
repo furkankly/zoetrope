@@ -1,4 +1,4 @@
-  ◌ [main] pi  (idle) — id=main
+  ◌ [main] omp  (idle) — id=main
       model: claude-opus-4-8
       tools: 6 (6✓ 0✗ 0⏳)   tokens: 957
     ✓ [subagent] task  (done) — id=ReadNotes

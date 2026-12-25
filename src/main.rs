@@ -66,7 +66,7 @@ USAGE:
     zoe <dir>               follow another project's live session
     zoe <file> --follow     follow a file's live edge instead of replaying
     zoe <file> --speed N    playback speed (default 8.0)
-    zoe --provider <name>   force the format (claude, codex, pi; pi reads omp too) instead of detecting it
+    zoe --provider <name>   force the format (claude, codex, pi, omp) instead of detecting it
     zoe inspect <file|id>   headless: print the session tree + info
     zoe --version           print the version and exit
 
@@ -83,7 +83,7 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
             .ok_or_else(|| anyhow!("--provider requires a name\n\n{USAGE}"))?;
         Provider::parse(&v)
             .map(Some)
-            .ok_or_else(|| anyhow!("unknown provider {v:?}; known: claude, codex, pi"))
+            .ok_or_else(|| anyhow!("unknown provider {v:?}; known: claude, codex, pi, omp"))
     };
 
     // `inspect <file>` is the one distinct (headless) subcommand.
@@ -238,7 +238,7 @@ fn where_looked(homes: &[(Provider, PathBuf)]) -> String {
     out.push_str(
         "\nfor sessions kept elsewhere, set CLAUDE_CONFIG_DIR, CODEX_HOME or \
          PI_CODING_AGENT_DIR as the agent had it, or list the folders in ZOE_CLAUDE_DIRS, \
-         ZOE_CODEX_HOMES or ZOE_PI_SESSION_DIRS",
+         ZOE_CODEX_HOMES, ZOE_PI_SESSION_DIRS or ZOE_OMP_SESSION_DIRS",
     );
     out
 }

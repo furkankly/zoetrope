@@ -60,6 +60,8 @@ use wire::{Body, Header, Line, Message, Run, RunAt, RunEnd, ToolCall, parse_line
 /// One session file being read.
 #[derive(Debug, Clone, Default)]
 pub struct Stream {
+    /// The agent that wrote the session, the main agent's name: pi or omp.
+    agent: &'static str,
     /// For relativising paths in summaries, from the header.
     cwd: Option<String>,
     /// Whose file this is, when it is not the main agent's.
@@ -109,6 +111,7 @@ impl Stream {
             _ => None,
         };
         Stream {
+            agent: file.provider.name(),
             spawned,
             names: discovery::folder_names(file),
             root: file.session.clone(),
@@ -177,7 +180,14 @@ impl Stream {
             kind: FactKind::Agent {
                 kind: AgentKind::Main,
                 parent: None,
-                agent_type: Some("pi".into()),
+                agent_type: Some(
+                    if self.agent.is_empty() {
+                        "pi"
+                    } else {
+                        self.agent
+                    }
+                    .into(),
+                ),
                 description: None,
                 spawned_by: None,
                 interactive: true,
@@ -552,8 +562,86 @@ mod tests {
     /// run through the whole conformance check.
     #[test]
     fn captures_conform() {
-        let Some(dir) = crate::provider::harness::fixture_dir("pi") else {
-            return;
+        // pi's and omp's, one format read by this one module.
+        for provider in [
+            crate::provider::Provider::Pi,
+            crate::provider::Provider::Omp,
+        ] {
+            conform_fixtures(provider);
+        }
+    }
+
+    fn conform_fixtures(provider: crate::provider::Provider) {
+        for (name, fixture) in fixtures(provider) {
+            // A fixture is laid out as a `--session-dir` holds a session: the
+            // root file directly in it.
+            let root = std::fs::read_dir(&fixture)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| discovery::session_file(p).is_some())
+                .unwrap_or_else(|| panic!("{name}: no root"));
+            conform_root(provider, root, &name);
+        }
+    }
+
+    /// `omp gc` archives a session as its own file gzipped and its folder as
+    /// it was: read from there, every omp capture says what it says plain.
+    #[test]
+    fn archived_omp_captures_conform_to_the_same_goldens() {
+        use crate::provider::Provider;
+        for (name, fixture) in fixtures(Provider::Omp) {
+            let copy = crate::provider::env::scratch("omp-archive-conform").join("-work-x");
+            let mut root = None;
+            let mut dirs = vec![fixture.clone()];
+            while let Some(dir) = dirs.pop() {
+                for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+                    if path.is_dir() {
+                        dirs.push(path);
+                        continue;
+                    }
+                    let to = copy.join(path.strip_prefix(&fixture).unwrap());
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    let bytes = std::fs::read(&path).unwrap();
+                    if dir == fixture && path.extension().is_some_and(|e| e == "jsonl") {
+                        let gz = to.with_extension("jsonl.gz");
+                        std::fs::write(&gz, crate::provider::text::gzip(&bytes)).unwrap();
+                        root = Some(gz);
+                    } else {
+                        std::fs::write(&to, bytes).unwrap();
+                    }
+                }
+            }
+            let root = root.unwrap_or_else(|| panic!("{name}: no root"));
+            conform_root(Provider::Omp, root, &name);
+            std::fs::remove_dir_all(copy.parent().unwrap()).unwrap();
+        }
+    }
+
+    /// pi and omp are one format: asked for either, a session opens as the
+    /// agent its first line says wrote it.
+    #[test]
+    fn a_forced_pi_or_omp_opens_as_whoever_wrote_it() {
+        use crate::provider::{Provider, Target, open};
+        for (written, asked) in [(Provider::Omp, Provider::Pi), (Provider::Pi, Provider::Omp)] {
+            for (name, fixture) in fixtures(written) {
+                let root = std::fs::read_dir(&fixture)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| discovery::session_file(p).is_some())
+                    .unwrap();
+                let s = open(&Target::Path(root), Some(asked))
+                    .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                assert_eq!(s.provider, written, "{name}");
+            }
+        }
+    }
+
+    /// The fixture folders of `provider`, by name, in name order.
+    fn fixtures(provider: crate::provider::Provider) -> Vec<(String, std::path::PathBuf)> {
+        let Some(dir) = crate::provider::harness::fixture_dir(provider.name()) else {
+            return Vec::new();
         };
         let mut fixtures: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
             .unwrap()
@@ -563,34 +651,32 @@ mod tests {
             .collect();
         fixtures.sort();
         assert!(!fixtures.is_empty(), "no fixtures under {}", dir.display());
-        for fixture in fixtures {
-            let name = fixture.file_name().unwrap().to_str().unwrap().to_string();
-            // A fixture is laid out as a `--session-dir` holds a session: the
-            // root file directly in it.
-            let root = std::fs::read_dir(&fixture)
-                .unwrap()
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| discovery::session_file(p).is_some())
-                .unwrap_or_else(|| panic!("{name}: no root"));
-            let session = crate::provider::open(&crate::provider::Target::Path(root), None)
-                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-            assert_eq!(session.provider, crate::provider::Provider::Pi);
-            // Each file read by its own stream, as zoe reads it: the root's
-            // as the main agent, the rest as the agents they are.
-            let files: Vec<crate::provider::SessionFile> = session.every_file().cloned().collect();
-            let streams = move || -> Vec<Vec<Statement>> {
-                files
-                    .iter()
-                    .map(|file| {
-                        let text = crate::provider::text::read_to_string(&file.path).unwrap();
-                        let mut s = Stream::for_file(file);
-                        text.lines().filter_map(|l| s.push(l)).collect()
-                    })
-                    .collect()
-            };
-            crate::provider::harness::conform("pi", &name, streams);
-        }
+        fixtures
+            .into_iter()
+            .map(|f| (f.file_name().unwrap().to_str().unwrap().to_string(), f))
+            .collect()
+    }
+
+    /// The session `root` opens, read the way zoe reads it, through the
+    /// conformance check against `name`'s goldens.
+    fn conform_root(provider: crate::provider::Provider, root: std::path::PathBuf, name: &str) {
+        let session = crate::provider::open(&crate::provider::Target::Path(root), None)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(session.provider, provider, "{name}");
+        // Each file read by its own stream, as zoe reads it: the root's
+        // as the main agent, the rest as the agents they are.
+        let files: Vec<crate::provider::SessionFile> = session.every_file().cloned().collect();
+        let streams = move || -> Vec<Vec<Statement>> {
+            files
+                .iter()
+                .map(|file| {
+                    let text = crate::provider::text::read_to_string(&file.path).unwrap();
+                    let mut s = Stream::for_file(file);
+                    text.lines().filter_map(|l| s.push(l)).collect()
+                })
+                .collect()
+        };
+        crate::provider::harness::conform(provider.name(), name, streams);
     }
 
     fn kinds(st: &Statement) -> Vec<&'static str> {

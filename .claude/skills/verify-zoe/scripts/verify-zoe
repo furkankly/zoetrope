@@ -42,12 +42,6 @@ PI_AGENT = os.path.expanduser(os.environ.get("PI_CODING_AGENT_DIR") or os.path.j
 PI_SESSIONS = os.path.expanduser(os.environ.get("PI_CODING_AGENT_SESSION_DIR")
                                  or os.path.join(PI_AGENT, "sessions"))
 STORES = {"claude": CLAUDE_PROJECTS, "codex": CODEX_SESSIONS, "pi": PI_SESSIONS}
-# omp (oh-my-pi) writes pi's format; zoe reads it as the pi provider.
-PROVIDER_OF = {"omp": "pi"}
-
-
-def provider_of(agent):
-    return PROVIDER_OF.get(agent, agent)
 SCRATCH_MARK = "zoe-verify-"
 # Run ids and scenario names become path components and tmux socket names.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -775,12 +769,12 @@ def local_timezone():
 
 def fixture_name(m, scenario):
     """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex, `1.11.0-tools` for pi,
-    `omp-19.8.14-agents` for omp."""
+    `19.8.14-agents` for omp."""
     ver = re.search(r"\d+\.\d+\.\d+", m.get("agent_version") or "")
     if not ver:
         sys.exit(f"verify-zoe: no version in {m.get('agent_version')!r}; pass --name")
     rest = scenario.split("-", 1)[1] if "-" in scenario else scenario
-    prefix = {"codex": "cli-", "omp": "omp-"}.get(m["agent"], "")
+    prefix = {"codex": "cli-"}.get(m["agent"], "")
     return prefix + ver.group(0) + "-" + rest
 
 
@@ -1045,13 +1039,13 @@ def changed_goldens(provider):
 def cmd_promote(args):
     sc = load_scenario(args.scenario)
     m0 = manifest_of(args.run_dir, args.scenario)
-    if changed_goldens(provider_of(m0["agent"])):
-        sys.exit(f"verify-zoe: golden files under assets/{provider_of(m0['agent'])}/ have uncommitted "
+    if changed_goldens(m0["agent"]):
+        sys.exit(f"verify-zoe: golden files under assets/{m0['agent']}/ have uncommitted "
                  "changes; commit or restore them first, so promote can tell what it changed")
     m = manifest_of(args.run_dir, args.scenario)
     transcript = os.path.join(args.run_dir, args.scenario, "transcript")
     name = args.name or fixture_name(m, args.scenario)
-    provider = provider_of(m["agent"])
+    provider = m["agent"]
     dest = os.path.join(ROOT, "assets", provider, name)
     if os.path.exists(dest):
         sys.exit(f"verify-zoe: {dest} exists. Fixtures are frozen: promote under another --name.")

@@ -76,6 +76,10 @@ unicode-width = "0.2"
 # `.jsonl.zst`). Pure Rust, so the browser build decodes them too; the `zstd`
 # crate binds the C library, which wasm32-unknown-unknown cannot link.
 ruzstd = "0.9.1"
+# gzip decoding, for omp's archived sessions (`omp gc` moves a cold session to
+# `archive/sessions/` as `.jsonl.gz`). Its default backend, miniz_oxide, is
+# pure Rust, so the browser build decodes them too.
+flate2 = "1.1.11"
 
 # Native-only (pulled in by the `native` feature).
 crossterm = { version = "0.29", features = ["event-stream"], optional = true }

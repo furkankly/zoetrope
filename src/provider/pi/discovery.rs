@@ -29,13 +29,17 @@
 //! working directory (`-<path below home>`, `-tmp-<path below the temp
 //! directory>`, else `--<cwd>--`). Its `task` tool keeps each agent's file in
 //! the folder named after the spawner's file, by stem, and an agent's own
-//! agents in the folder named after its file: the same rule. (`dirs.ts` of
-//! `@oh-my-pi/pi-utils`, `session/session-paths.ts` and
-//! `session/sub-sessions.ts`, read at 19.8.14.)
+//! agents in the folder named after its file: the same rule. `omp gc` moves a
+//! session untouched for a month to `archive/sessions` beside `sessions`, its
+//! own file gzipped (`<stem>.jsonl.gz`) and its folder as it was. (`dirs.ts`
+//! of `@oh-my-pi/pi-utils`, `session/session-paths.ts`,
+//! `session/sub-sessions.ts` and `cli/gc-cli.ts`, read at 19.8.14.)
 //!
 //! The file's header names the session and its working directory: its first
 //! line, or its second in omp's files, after a title line. Identity comes
-//! from there, never from the name.
+//! from there, never from the name. The title line is also what makes a file
+//! omp's rather than pi's: the two are one format, read by this one module,
+//! and named as the agent that wrote them.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -46,29 +50,55 @@ use crate::provider::text;
 use crate::provider::{FileRole, Provider, ReadMode, Scope, SessionFile};
 use crate::state::session::MAIN_ID;
 
-/// The session directories to look in: the one pi would write to here,
-/// omp's, then those listed in `ZOE_PI_SESSION_DIRS`, for sessions written
-/// under another agent directory or `--session-dir`.
-pub fn homes() -> Vec<PathBuf> {
-    homes_in(&System)
+/// The session directories to look in for `provider`'s sessions. pi: the
+/// one pi would write to here, then those listed in `ZOE_PI_SESSION_DIRS`,
+/// for sessions written under another agent directory or `--session-dir`.
+/// omp: its own (see [`omp_dirs_in`]), then those in `ZOE_OMP_SESSION_DIRS`.
+/// The two can share a directory (both read `PI_CODING_AGENT_DIR`); a file
+/// is still one agent's, by its first line.
+pub fn homes(provider: Provider) -> Vec<PathBuf> {
+    homes_in(&System, provider)
 }
 
-fn homes_in(env: &impl Env) -> Vec<PathBuf> {
-    distinct(
-        session_dir_in(env)
-            .into_iter()
-            .chain(omp_dirs_in(env))
-            .chain(env.folders("ZOE_PI_SESSION_DIRS")),
-    )
+fn homes_in(env: &impl Env, provider: Provider) -> Vec<PathBuf> {
+    match provider {
+        Provider::Omp => distinct(
+            omp_dirs_in(env)
+                .into_iter()
+                .chain(env.folders("ZOE_OMP_SESSION_DIRS")),
+        ),
+        _ => distinct(
+            session_dir_in(env)
+                .into_iter()
+                .chain(env.folders("ZOE_PI_SESSION_DIRS")),
+        ),
+    }
 }
 
-/// omp's session directories: `sessions` in its agent directory,
-/// `~/.omp/agent` (`PI_CONFIG_DIR` renames `.omp`), or in
+/// Both agents' directories: where a session's folder stops being looked
+/// for, going up from a file.
+fn all_homes() -> Vec<PathBuf> {
+    distinct(homes(Provider::Pi).into_iter().chain(homes(Provider::Omp)))
+}
+
+/// omp's session directories, found as omp finds them: a non-empty
+/// `PI_CODING_AGENT_SESSION_DIR`, which it reads as pi does; `sessions` in
+/// its agent directory, a non-empty `PI_CODING_AGENT_DIR` (pi's variable too)
+/// or `~/.omp/agent` (`PI_CONFIG_DIR` renames `.omp`), or in
 /// `$XDG_DATA_HOME/omp` once `omp config init-xdg` moved it there; and the
 /// same for each profile, `~/.omp/profiles/<name>/agent` or
-/// `$XDG_DATA_HOME/omp/profiles/<name>`. A `PI_CODING_AGENT_DIR` moves omp's
-/// agent directory as it moves pi's, and is pi's above.
+/// `$XDG_DATA_HOME/omp/profiles/<name>`. Each agent directory's
+/// `archive/sessions` follows its `sessions`: where `omp gc` moves the
+/// sessions it archives.
 fn omp_dirs_in(env: &impl Env) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = env.nonempty("PI_CODING_AGENT_SESSION_DIR") {
+        out.push(expand_tilde(env, dir.into()));
+    }
+    let mut agents = Vec::new();
+    if let Some(dir) = env.nonempty("PI_CODING_AGENT_DIR") {
+        agents.push(expand_tilde(env, dir.into()));
+    }
     let mut roots = Vec::new();
     if let Some(home) = env.home() {
         let name = env
@@ -79,17 +109,20 @@ fn omp_dirs_in(env: &impl Env) -> Vec<PathBuf> {
     if let Some(xdg) = env.nonempty("XDG_DATA_HOME") {
         roots.push((PathBuf::from(xdg).join("omp"), Path::new("")));
     }
-    let mut out = Vec::new();
     for (root, agent) in roots {
-        out.push(root.join(agent).join("sessions"));
+        agents.push(root.join(agent));
         let mut profiles: Vec<PathBuf> = std::fs::read_dir(root.join("profiles"))
             .into_iter()
             .flatten()
             .flatten()
-            .map(|e| e.path().join(agent).join("sessions"))
+            .map(|e| e.path().join(agent))
             .collect();
         profiles.sort();
-        out.extend(profiles);
+        agents.extend(profiles);
+    }
+    for agent in agents {
+        out.push(agent.join("sessions"));
+        out.push(agent.join("archive").join("sessions"));
     }
     out
 }
@@ -116,9 +149,18 @@ fn expand_tilde(env: &impl Env, path: PathBuf) -> PathBuf {
     }
 }
 
-/// Whether a path is a session file's name: `.jsonl`.
+/// A session file's name without its extension, `.jsonl`, or `.jsonl.gz`
+/// for a session omp archived. `None` for any other name.
+pub fn session_stem(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    name.strip_suffix(".jsonl")
+        .or_else(|| name.strip_suffix(".jsonl.gz"))
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether a path is a session file's name.
 fn is_session_file_name(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "jsonl")
+    session_stem(path).is_some()
 }
 
 /// The id in a session file's stem, `<ts>_<id>`, when the stem has that
@@ -156,7 +198,7 @@ fn id_of_folder(name: &str) -> Option<&str> {
 /// for a working directory, `--<cwd>--`, and at a session directory zoe
 /// looks in: nothing above either is a session's.
 pub fn session_folder(path: &Path) -> Option<(&Path, &str)> {
-    session_folder_below(path, &homes())
+    session_folder_below(path, &all_homes())
 }
 
 fn session_folder_below<'a>(path: &'a Path, stops: &[PathBuf]) -> Option<(&'a Path, &'a str)> {
@@ -184,9 +226,13 @@ fn session_folder_below<'a>(path: &'a Path, stops: &[PathBuf]) -> Option<(&'a Pa
 /// agree on it without reading each other.
 pub fn agent_of(path: &Path) -> Option<String> {
     let (folder, _) = session_folder(path)?;
-    let rel = path.strip_prefix(folder).ok()?.with_extension("");
-    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let rel = path.strip_prefix(folder).ok()?.parent()?;
+    let parts: Vec<&str> = rel
+        .iter()
+        .filter_map(|c| c.to_str())
+        .chain(session_stem(path))
+        .collect();
+    Some(parts.join("/"))
 }
 
 /// The agent a path recorded in a session names: the main agent for the
@@ -257,34 +303,35 @@ pub fn folder_names(file: &SessionFile) -> Vec<String> {
                 .and_then(|n| n.to_str())
                 .map(str::to_owned),
         ),
-        None => names.extend(
-            file.path
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .map(str::to_owned),
-        ),
+        None => names.extend(session_stem(&file.path).map(str::to_owned)),
     }
     names.push(file.session.clone());
     names
 }
 
 /// The root file of the session whose folder is `folder`: the file of that
-/// stem beside it, or the one named for that id.
+/// stem beside it, or the one named for that id; archived, `.jsonl.gz`, when
+/// that is what is there.
 fn root_file_of(folder: &Path, id: &str) -> Option<PathBuf> {
     let name = folder.file_name()?.to_str()?;
     let parent = folder.parent()?;
     if id_of_stem(name).is_some() {
-        return Some(parent.join(format!("{name}.jsonl")));
+        let plain = parent.join(format!("{name}.jsonl"));
+        let archived = parent.join(format!("{name}.jsonl.gz"));
+        return Some(if !plain.exists() && archived.exists() {
+            archived
+        } else {
+            plain
+        });
     }
-    let suffix = format!("_{id}.jsonl");
     let mut hits: Vec<PathBuf> = std::fs::read_dir(parent)
         .ok()?
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(&suffix) && id_of_stem(&n[..n.len() - 6]).is_some())
+            session_stem(p)
+                .and_then(id_of_stem)
+                .is_some_and(|found| found == id)
         })
         .collect();
     hits.sort();
@@ -313,8 +360,8 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Read a file's header: its first line, or its second after omp's title
-/// line, when it is one.
-pub fn read_header(path: &Path) -> Option<Header> {
+/// line, when it is one; and whether it was.
+pub fn read_header(path: &Path) -> Option<(Header, bool)> {
     use std::io::BufRead;
     let mut reader = text::reader(path).ok()?;
     let mut head = String::new();
@@ -358,12 +405,12 @@ fn candidates_in(dir: &Path) -> Vec<PathBuf> {
 // The provider primitives (see `provider/mod.rs` and docs/DISCOVERY.md)
 // ---------------------------------------------------------------------------
 
-/// Every session file directly in each session directory or in a folder
-/// under it. An id prefix keeps the files whose name ends in a matching id,
-/// `since` those written since; a project scope cannot prune, the working
-/// directory is inside the file.
-pub fn all_paths(scope: &Scope) -> Vec<PathBuf> {
-    homes()
+/// Every session file directly in each of `provider`'s session directories
+/// or in a folder under it. An id prefix keeps the files whose name ends in
+/// a matching id, `since` those written since; a project scope cannot prune,
+/// the working directory is inside the file.
+pub fn all_paths(provider: Provider, scope: &Scope) -> Vec<PathBuf> {
+    homes(provider)
         .iter()
         .flat_map(|dir| paths_under(dir, scope))
         .collect()
@@ -373,8 +420,7 @@ fn paths_under(dir: &Path, scope: &Scope) -> Vec<PathBuf> {
     let mut out = candidates_in(dir);
     if let Some(prefix) = &scope.id_prefix {
         out.retain(|p| {
-            p.file_stem()
-                .and_then(|s| s.to_str())
+            session_stem(p)
                 .and_then(id_of_stem)
                 .is_some_and(|id| id.starts_with(prefix.as_str()))
         });
@@ -385,13 +431,14 @@ fn paths_under(dir: &Path, scope: &Scope) -> Vec<PathBuf> {
     out
 }
 
-/// What a file is, by its header and where it sits.
+/// What a file is, by its header and where it sits, and whose: omp's when
+/// its title line comes before the header, else pi's.
 pub fn session_file(path: &Path) -> Option<SessionFile> {
     if !is_session_file_name(path) {
         return None;
     }
-    let header = read_header(path)?;
-    classify(path, &header, crate::provider::modified(path))
+    let (header, titled) = read_header(path)?;
+    classify(path, &header, titled, crate::provider::modified(path))
 }
 
 /// [`session_file`] given the head already read: the browser's way, where
@@ -400,10 +447,16 @@ pub fn classify_head(path: &Path, head: &str, modified: SystemTime) -> Option<Se
     if !is_session_file_name(path) {
         return None;
     }
-    classify(path, &header_of(head.lines())?, modified)
+    let (header, titled) = header_of(head.lines())?;
+    classify(path, &header, titled, modified)
 }
 
-fn classify(path: &Path, header: &Header, modified: SystemTime) -> Option<SessionFile> {
+fn classify(
+    path: &Path,
+    header: &Header,
+    titled: bool,
+    modified: SystemTime,
+) -> Option<SessionFile> {
     let id = header.id.clone()?;
     // A file in another session's folder is an agent of that session.
     let (session, role) = match session_folder(path) {
@@ -416,7 +469,7 @@ fn classify(path: &Path, header: &Header, modified: SystemTime) -> Option<Sessio
         None => (id, FileRole::Root),
     };
     Some(SessionFile {
-        provider: Provider::Pi,
+        provider: if titled { Provider::Omp } else { Provider::Pi },
         path: path.to_path_buf(),
         session,
         role,
@@ -443,7 +496,12 @@ pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
     let Some(root) = root else {
         return Vec::new();
     };
-    let mut folders = vec![root.with_extension("")];
+    let mut folders: Vec<PathBuf> = root
+        .parent()
+        .zip(session_stem(&root))
+        .map(|(dir, stem)| dir.join(stem))
+        .into_iter()
+        .collect();
     if is_uuid(&file.session)
         && let Some(parent) = root.parent()
     {
@@ -495,21 +553,31 @@ mod tests {
     }
 
     #[test]
-    fn zoe_pi_session_dirs_adds_dirs_after_pis_and_omps() {
+    fn each_agents_listed_dirs_follow_its_own() {
         let home = Path::new("/home/me");
-        let env = Fake::home(home).var("ZOE_PI_SESSION_DIRS", "/a/sessions");
+        let env = Fake::home(home)
+            .var("ZOE_PI_SESSION_DIRS", "/a/sessions")
+            .var("ZOE_OMP_SESSION_DIRS", "/b/sessions");
         assert_eq!(
-            homes_in(&env),
+            homes_in(&env, Provider::Pi),
             vec![
                 home.join(".pi/agent/sessions"),
-                home.join(".omp/agent/sessions"),
                 PathBuf::from("/a/sessions")
+            ]
+        );
+        assert_eq!(
+            homes_in(&env, Provider::Omp),
+            vec![
+                home.join(".omp/agent/sessions"),
+                home.join(".omp/agent/archive/sessions"),
+                PathBuf::from("/b/sessions")
             ]
         );
     }
 
     /// omp's directory, renamed by `PI_CONFIG_DIR`, its XDG one, and every
-    /// profile's.
+    /// profile's, each with its archive; and pi's variables, which omp reads
+    /// too.
     #[test]
     fn omps_directories_and_its_profiles() {
         let home = crate::provider::env::scratch("omp-homes");
@@ -520,8 +588,11 @@ mod tests {
             omp_dirs_in(&Fake::home(&home)),
             [
                 home.join(".omp/agent/sessions"),
+                home.join(".omp/agent/archive/sessions"),
                 home.join(".omp/profiles/play/agent/sessions"),
+                home.join(".omp/profiles/play/agent/archive/sessions"),
                 home.join(".omp/profiles/work/agent/sessions"),
+                home.join(".omp/profiles/work/agent/archive/sessions"),
             ]
         );
         assert_eq!(
@@ -532,7 +603,22 @@ mod tests {
             ),
             [
                 PathBuf::from("/h/.omp-dev/agent/sessions"),
-                PathBuf::from("/x/omp/sessions")
+                PathBuf::from("/h/.omp-dev/agent/archive/sessions"),
+                PathBuf::from("/x/omp/sessions"),
+                PathBuf::from("/x/omp/archive/sessions"),
+            ]
+        );
+        assert_eq!(
+            omp_dirs_in(
+                &Fake::home("/h")
+                    .var("PI_CODING_AGENT_SESSION_DIR", "/s")
+                    .var("PI_CODING_AGENT_DIR", "~/agent")
+            )[..4],
+            [
+                PathBuf::from("/s"),
+                PathBuf::from("/h/agent/sessions"),
+                PathBuf::from("/h/agent/archive/sessions"),
+                PathBuf::from("/h/.omp/agent/sessions"),
             ]
         );
         std::fs::remove_dir_all(&home).unwrap();
@@ -546,19 +632,58 @@ mod tests {
         let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T18:00:00.000Z","pad":"    "}"#;
         let path = dir.join(format!("{STEM}.jsonl"));
         std::fs::write(&path, format!("{title}\n{}\n", head(None))).unwrap();
-        assert_eq!(
-            read_header(&path).and_then(|h| h.id).as_deref(),
-            Some("child")
-        );
+        let (header, titled) = read_header(&path).unwrap();
+        assert_eq!((header.id.as_deref(), titled), (Some("child"), true));
         let f = classify_head(
             &path,
             &format!("{title}\n{}", head(None)),
             SystemTime::UNIX_EPOCH,
-        );
-        assert!(f.is_some_and(|f| f.role == FileRole::Root));
+        )
+        .unwrap();
+        assert_eq!((f.role, f.provider), (FileRole::Root, Provider::Omp));
+        // Without the title line, the same file is pi's.
+        let f = classify_head(&path, &head(None), SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(f.provider, Provider::Pi);
         std::fs::write(&path, format!("{title}\n{title}\n")).unwrap();
         assert!(read_header(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `omp gc` gzips an archived session's own file and moves its folder
+    /// beside it as it was: the file is the session's root, found from its
+    /// agents, and finds them.
+    #[test]
+    fn an_archived_session_is_its_gzipped_root_and_its_folder() {
+        let dir = crate::provider::env::scratch("omp-archive").join("-work-p");
+        let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T18:00:00.000Z","pad":"    "}"#;
+        let root_header = format!(
+            r#"{{"type":"session","version":3,"id":"{ROOT_ID}","timestamp":"2026-12-25T17:27:14.897Z","cwd":"/w/p"}}"#
+        );
+        let root = dir.join(format!("{STEM}.jsonl.gz"));
+        std::fs::create_dir_all(dir.join(STEM)).unwrap();
+        std::fs::write(
+            &root,
+            crate::provider::text::gzip(format!("{title}\n{root_header}\n").as_bytes()),
+        )
+        .unwrap();
+        let child = dir.join(STEM).join("Reader.jsonl");
+        std::fs::write(&child, format!("{title}\n{}\n", head(None))).unwrap();
+        // Text that is no session: omp keeps more in the folder.
+        std::fs::write(dir.join(STEM).join("Reader.md"), "done").unwrap();
+
+        let r = session_file(&root).unwrap();
+        assert_eq!(
+            (r.session.as_str(), &r.role, r.provider),
+            (ROOT_ID, &FileRole::Root, Provider::Omp)
+        );
+        assert_eq!(folder_names(&r)[0], STEM);
+        let c = session_file(&child).unwrap();
+        assert_eq!(c.session, ROOT_ID);
+        assert_eq!(agent_of(&child).as_deref(), Some("Reader"));
+        assert_eq!(related_paths(&c), [root.clone(), child.clone()]);
+        assert_eq!(related_paths(&r), [root.clone(), child]);
+        assert_eq!(paths_under(&dir, &Scope::id(&ROOT_ID[..8])), [root]);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]

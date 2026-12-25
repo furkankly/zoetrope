@@ -495,7 +495,16 @@ mod tests {
             ("s/2026-12-25T21-20-52-768Z_r/Nester.jsonl", nester.as_str()),
         ])
         .unwrap();
-        assert_eq!(bundle.provider(), Provider::Pi);
+        assert_eq!(bundle.provider(), Provider::Omp);
+        // A file whose title line an earlier read took alone: its header
+        // still opens it as one of the session's agents.
+        let mut bundle = bundle;
+        let late = format!("{}\n", child.replace(r#""id":"n""#, r#""id":"late""#));
+        assert!(
+            !bundle
+                .append(&[("s/2026-12-25T21-20-52-768Z_r/Late.jsonl", late.as_str())])
+                .is_empty()
+        );
         assert_eq!(bundle.session(), "r");
         let parent_of = |agent: &str| {
             items.iter().find_map(|i| {

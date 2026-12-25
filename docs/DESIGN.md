@@ -98,7 +98,7 @@ src/
 │   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream enum, open / sweep / assemble (DISCOVERY.md)
 │   ├── harness.rs # (test) the conformance check: fold a fixture in shuffled orders and diff the result against its goldens
 │   ├── env.rs     # what discovery reads off the machine: environment variables and the home directory
-│   ├── text.rs    # beneath every provider: a file's bytes as text, zstd decoded when the first bytes say so (ruzstd, wasm too)
+│   ├── text.rs    # beneath every provider: a file's bytes as text, zstd or gzip decoded when the first bytes say so (ruzstd, flate2, wasm too)
 │   ├── claude/
 │   │   ├── mod.rs       # the Claude provider: Entry → Facts (`facts`, `Record`) and the per-file `Stream`; the tool-summary lexicon
 │   │   ├── wire.rs      # Claude's serde model for JSONL entries + meta.json sidecars
@@ -108,7 +108,7 @@ src/
 │   │   ├── wire.rs      # Codex's serde model: the envelope, `response_item`, `event_msg` and its `item_completed` items
 │   │   └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts plain or compressed (.jsonl.zst), a rewound thread's later files (`<thread>_<rollout>`), the head read that classifies them, the primitives
 │   └── pi/
-│       ├── mod.rs       # the pi provider, omp's sessions too: session lines → Facts, per file the main agent's or a spawned agent's; extensions' and omp's records of the agents they ran; the tool-summary lexicon of pi's own tools
+│       ├── mod.rs       # the pi and omp providers, one format: session lines → Facts, per file the main agent's or a spawned agent's; extensions' and omp's records of the agents they ran; the tool-summary lexicon of pi's own tools
 │       ├── wire.rs      # pi's serde model: the `session` header, entries by `type`, messages and their content blocks
 │       └── discovery.rs # the ~/.pi/agent/sessions/--<cwd>--/ layout and a --session-dir's flat one, a session's folder for its agents' files, the header read that classifies a file, the primitives
 ├── state/

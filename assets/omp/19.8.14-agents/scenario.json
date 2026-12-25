@@ -3,7 +3,7 @@
  "summary": "omp's task tool: two agents in parallel, one failing a command, then one that spawns a nested agent",
  "guards": {
   "subagents": "a session file in the folder named after the root, at any depth, is one of its agents; a nested agent's id carries its spawner's (Nester.Leaf)",
-  "parents": "every agent's header parentSession names the root's file, however deep; the nested agent's spawner is the agent whose folder it sits in (Nester/Nester.Leaf.jsonl beside Nester.jsonl)",
+  "parents": "each agent's header parentSession names the file of the agent that spawned it: the root's for the first agents, Nester's for the nested one (Nester/Nester.Leaf.jsonl names Nester.jsonl)",
   "spawns": "each agent's session_init names the call that spawned it (parentToolCallId)",
   "endings": "no agent is left running once the session ends: omp's task runs in the background, and each run's end is a job_result record"
  },
