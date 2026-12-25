@@ -18,7 +18,7 @@ scenarios/*.json                   target/verify-zoe/<run>/               assets
 
 The maintenance loop: after upgrading an agent, capture its scenarios. All pass: nothing to do, clean up. One fails: fix `src/provider/`, recheck the capture, promote it, review the golden files, commit the fix and the fixture together.
 
-A capture drives a real agent and spends real usage, a few cents and one to three minutes each. Run the scenarios that cover what you changed, not all of them by reflex.
+A capture drives a real agent and spends real usage, one to three minutes each. Claude Code and Codex captures cost a few cents. pi and omp captures run on the pi login's Claude account, which pi bills as extra usage per token, outside the plan's limits: about $0.20 each, more when the agent wanders. Run the scenarios that cover what you changed, not all of them by reflex, and ask before a batch of pi or omp captures.
 
 Everything below runs from the repo root. The helper is `.claude/skills/verify-zoe/scripts/verify-zoe` (Python 3, standard library only); call it `$V` below:
 
