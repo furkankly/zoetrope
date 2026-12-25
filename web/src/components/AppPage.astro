@@ -1116,9 +1116,13 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
 
       // What a root is, by its first lines, as the engine sees it. null for a
       // file that is no root of a pi or omp session.
-      async function piMeta(path, x) {
+      // Both take a head read once (`headOf(x, PI_HEAD)`): an archived
+      // session is decompressed whole for it, so it is not read twice.
+      const PI_HEAD = 262144;
+
+      function piMeta(path, head) {
         try {
-          const f = JSON.parse(zoetrope_session_file(path, await headOf(x, 65536)));
+          const f = JSON.parse(zoetrope_session_file(path, head));
           if ((f.provider !== 'pi' && f.provider !== 'omp') || !f.session || !f.root) return null;
           return { provider: f.provider, session: f.session, cwd: f.project || '' };
         } catch {
@@ -1201,9 +1205,8 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
 
       // A session's title, as zoe names it: the name given to it (omp's
       // title line, pi's /name), the last one, else its first prompt.
-      async function piTitle(file) {
+      function piTitle(head) {
         try {
-          const head = await headOf(file, 262144);
           let name = '';
           let prompt = '';
           for (const line of head.split('\n')) {
@@ -1231,17 +1234,18 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         const sessions = [];
         for (const store of stores) {
           for (const root of await piRoots(store)) {
-            const meta = await piMeta(root.path, root.handle);
-            if (!meta) continue;
-            let lastModified = 0,
-              size = 0,
-              title = '';
+            let file, head;
             try {
-              const file = await root.handle.getFile();
-              lastModified = file.lastModified;
-              size = file.size;
-              title = await piTitle(file);
-            } catch {}
+              file = await root.handle.getFile();
+              head = await headOf(file, PI_HEAD);
+            } catch {
+              continue;
+            }
+            const meta = piMeta(root.path, head);
+            if (!meta) continue;
+            const lastModified = file.lastModified,
+              size = file.size,
+              title = piTitle(head);
             sessions.push({
               provider: meta.provider,
               uuid: meta.session,
@@ -1285,9 +1289,20 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         try {
           claude = await detectClaude(dir);
           codex = await detectCodex(dir);
-          pi = await detectPi(dir);
         } catch (e) {
           say('errReadFolder', { error: e?.message ?? e }, { err: true });
+          return;
+        }
+        // On its own: a folder pi's walk cannot read leaves Claude Code and
+        // Codex found, and says so only if nothing was.
+        let piError = null;
+        try {
+          pi = await detectPi(dir);
+        } catch (e) {
+          piError = e;
+        }
+        if (!claude && !codex && piError) {
+          say('errReadFolder', { error: piError?.message ?? piError }, { err: true });
           return;
         }
         const rows = [];
@@ -1305,7 +1320,12 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
 
       async function openPi(stores) {
         say('scanning');
-        const sessions = await piSessionList(stores);
+        let sessions;
+        try {
+          sessions = await piSessionList(stores);
+        } catch (e) {
+          return say('errReadFolder', { error: e?.message ?? e }, { err: true });
+        }
         if (!sessions.length) return say('errNoPiSessions', {}, { err: true });
         showSessionPicker(sessions, piWho(sessions));
       }
@@ -1415,7 +1435,8 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
           const path = where(f);
           if (path.split('/').slice(0, -1).some(isSessionFolder)) continue;
           if (f.name.endsWith('.gz') && byPath.has(path.slice(0, -3))) continue; // the plain copy is the one
-          const meta = await piMeta(path, f);
+          const head = await headOf(f, PI_HEAD).catch(() => '');
+          const meta = piMeta(path, head);
           if (!meta) continue;
           const dir = path.slice(0, path.length - f.name.length);
           const stem = piStem(f.name);
@@ -1427,7 +1448,7 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
           sessions.push({
             provider: meta.provider,
             uuid: meta.session,
-            title: await piTitle(f),
+            title: piTitle(head),
             lastModified: Math.max(...items.map((x) => x.file.lastModified || 0)),
             size: items.reduce((n, x) => n + (x.file.size || 0), 0),
             project: meta.cwd.split('/').filter(Boolean).pop() || '',
