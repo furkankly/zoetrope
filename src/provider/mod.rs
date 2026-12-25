@@ -177,13 +177,15 @@ pub fn provider_of(head: &str) -> Option<Provider> {
     if pi_header(obj) {
         return Some(Provider::Pi);
     }
-    if kind == Some("title")
-        && lines
+    // omp's title line. Claude Code writes no record of this type, so one
+    // whose header is not there yet, or not whole, is no one's yet rather
+    // than Claude Code's: a file caught as omp creates it.
+    if kind == Some("title") {
+        return lines
             .next()
             .flatten()
             .is_some_and(|n| n.as_object().is_some_and(pi_header))
-    {
-        return Some(Provider::Omp);
+            .then_some(Provider::Omp);
     }
     kind.map(|_| Provider::Claude)
 }
@@ -446,8 +448,10 @@ impl Provider {
     }
 
     /// [`session_file`](Self::session_file) without a filesystem: the path a
-    /// file came with and its first bytes. A Claude file is classified by its
-    /// path, a Codex or pi file by its first line. The browser's way in.
+    /// file came with and its text from the start, as much as is at hand. A
+    /// Claude file is classified by its path, a Codex file by its first line,
+    /// a pi or omp file by its header (after omp's title line). The
+    /// browser's way in.
     pub fn session_file_from(self, path: &Path, head: &str) -> Option<SessionFile> {
         match self {
             Provider::Claude => claude::discovery::classify_path(path, SystemTime::UNIX_EPOCH),
@@ -693,8 +697,8 @@ mod tests {
             ),
             Some(Provider::Claude)
         );
-        // omp: a title line, then pi's header. A title before anything else
-        // is not omp's.
+        // omp: a title line, then pi's header. A title line alone, or before
+        // a header not yet whole, is no one's yet.
         assert_eq!(
             provider_of(concat!(
                 r#"{"type":"title","v":1,"title":"","pad":" "}"#,
@@ -705,7 +709,11 @@ mod tests {
         );
         assert_eq!(
             provider_of(r#"{"type":"title","v":1,"title":"","pad":" "}"#),
-            Some(Provider::Claude)
+            None
+        );
+        assert_eq!(
+            provider_of("{\"type\":\"title\",\"v\":1}\n{\"type\":\"session\",\"ver"),
+            None
         );
         assert_eq!(provider_of(r#"{"agentType":"guide"}"#), None);
         assert_eq!(provider_of("not json"), None);

@@ -236,7 +236,7 @@ impl Bundle {
                 .filter(|(path, _)| seen_paths.insert(*path))
                 .filter_map(|(path, text)| {
                     provider
-                        .session_file_from(Path::new(path), head_of(text))
+                        .session_file_from(Path::new(path), text)
                         .map(|f| (f, *text))
                 })
                 .collect();
@@ -278,10 +278,7 @@ impl Bundle {
                 out.extend(text.lines().filter_map(|l| stream.push(l)));
                 continue;
             }
-            let Some(file) = self
-                .provider
-                .session_file_from(Path::new(path), head_of(text))
-            else {
+            let Some(file) = self.provider.session_file_from(Path::new(path), text) else {
                 continue;
             };
             if file.session != self.session || file.role == FileRole::Root {
@@ -343,21 +340,6 @@ impl Bundle {
         v.sort();
         v
     }
-}
-
-/// The first non-blank line, for classification.
-fn head_of(text: &str) -> &str {
-    // Through the second line after omp's title line: its header is there.
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let Some(first) = lines.next() else {
-        return "";
-    };
-    let last = match lines.next() {
-        Some(second) if first.contains(r#""type":"title""#) => second,
-        _ => first,
-    };
-    let end = last.as_ptr() as usize - text.as_ptr() as usize + last.len();
-    &text[first.as_ptr() as usize - text.as_ptr() as usize..end]
 }
 
 #[cfg(test)]
@@ -538,11 +520,6 @@ mod tests {
         };
         assert_eq!(parent_of("Nester").as_deref(), Some(MAIN_ID));
         assert_eq!(parent_of("Nester/Nester.Leaf").as_deref(), Some("Nester"));
-        assert_eq!(head_of(&root), root.trim_end());
-        assert_eq!(
-            head_of("{\"type\":\"session\"}\nnext\n"),
-            "{\"type\":\"session\"}"
-        );
     }
 
     #[test]
