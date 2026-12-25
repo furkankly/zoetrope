@@ -11,6 +11,19 @@
 //! Children of one session land in the root's date directory or a later one,
 //! never earlier, which is what bounds the search for a session's files.
 //!
+//! Rewinding a thread to an earlier prompt (Esc-Esc in the TUI, or the app
+//! server's `thread/revert`, since 0.148) leaves the thread's file untouched
+//! and continues in a new one, named for the thread and a rollout id of its
+//! own: `rollout-<timestamp>-<thread-id>_<rollout-id>.jsonl`, in the day
+//! directory of the rewind. Its first line is the thread's `session_meta`
+//! again, and its `history_base` points at where the kept history ends in
+//! the file before. zoe reads every file of the thread in full, so the turns
+//! the rewind abandoned stay on the timeline, in the order they happened, as
+//! a Claude Code rewind does in its one file. The first file stays the root;
+//! a later one is a [`Continuation`](FileRole::Continuation). The name is
+//! what tells them apart: a rewind before the first turn writes no
+//! `history_base`, and a fork writes one in a file named like a root.
+//!
 //! A rollout untouched for a week may be compressed in place, behind Codex's
 //! `local_thread_store_compression` feature: `<name>.jsonl` becomes
 //! `<name>.jsonl.zst`, the same text as zstd, with the same modification time.
@@ -90,6 +103,19 @@ fn rollout_stem(path: &Path) -> Option<&str> {
         .filter(|s| s.starts_with("rollout-"))
 }
 
+/// The ids a rollout name ends in: the thread's, then the rollout's when the
+/// file is a rewound thread's continuation (`<thread>_<rollout>`).
+fn rollout_ids(path: &Path) -> Option<(&str, Option<&str>)> {
+    // rollout-2026-08-26T18-30-09-<uuid>[_<uuid>]
+    let ids = rollout_stem(path)?.strip_prefix("rollout-")?.get(20..)?;
+    let (thread, rollout) = match ids.split_once('_') {
+        Some((t, r)) => (t, Some(r)),
+        None => (ids, None),
+    };
+    let uuid = |s: &str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    (uuid(thread) && rollout.is_none_or(uuid)).then_some((thread, rollout.filter(|r| *r != thread)))
+}
+
 /// Whether a path is shaped like a rollout file, plain or compressed. Shape
 /// only; the first line decides what it is.
 pub fn is_rollout_file(path: &Path) -> bool {
@@ -99,11 +125,13 @@ pub fn is_rollout_file(path: &Path) -> bool {
 /// The thread id a rollout file name ends in, if it is shaped like one.
 /// Cheaper than reading the file; the file's meta is the truth.
 pub fn thread_id_from_path(path: &Path) -> Option<String> {
-    let stem = rollout_stem(path)?;
-    // rollout-2026-08-26T18-30-09-<uuid>: the uuid is the last 36 chars.
-    let id = stem.get(stem.len().checked_sub(36)?..)?;
-    (id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-        .then(|| id.to_string())
+    rollout_ids(path).map(|(thread, _)| thread.to_string())
+}
+
+/// Whether a rollout name carries a rollout id of its own: a rewound
+/// thread's later file.
+fn is_continuation_name(path: &Path) -> bool {
+    rollout_ids(path).is_some_and(|(_, rollout)| rollout.is_some())
 }
 
 /// Read a rollout's own `session_meta`: the first line, when it is one.
@@ -167,34 +195,6 @@ pub fn rollouts_from(root: &Path) -> Vec<PathBuf> {
         .into_iter()
         .filter(|p| day_of(p).is_some_and(|d| d >= day))
         .collect()
-}
-
-/// The rollouts that belong to the session whose root is `root`: the root
-/// itself, then every file whose own meta names that root as its session.
-///
-/// Test-only: the conformance harness reads a fixture session this way.
-/// Feeders go through [`related_paths`] and let the core assemble.
-#[cfg(test)]
-pub fn session_rollouts(root: &Path) -> Vec<(PathBuf, SessionMeta)> {
-    let Some(root_meta) = read_meta(root) else {
-        return Vec::new();
-    };
-    let Some(root_id) = root_meta.id.clone() else {
-        return Vec::new();
-    };
-    let mut out = vec![(root.to_path_buf(), root_meta)];
-    for path in rollouts_from(root) {
-        if path == root {
-            continue;
-        }
-        let Some(meta) = read_meta(&path) else {
-            continue;
-        };
-        if !meta.is_root() && meta.session_id.as_deref() == Some(root_id.as_str()) {
-            out.push((path, meta));
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +278,14 @@ pub fn classify_head(path: &Path, head: &str, modified: SystemTime) -> Option<Se
 fn from_meta(path: &Path, meta: &SessionMeta, modified: SystemTime) -> Option<SessionFile> {
     let id = meta.id.clone()?;
     let (session, role) = if meta.is_root() {
-        (id, FileRole::Root)
+        // A rewound root's later file is the root's transcript continued. A
+        // rewound child's needs nothing: it is the same agent's file either way.
+        let role = if is_continuation_name(path) {
+            FileRole::Continuation
+        } else {
+            FileRole::Root
+        };
+        (id, role)
     } else {
         let session = meta
             .session_id
@@ -316,16 +323,28 @@ pub fn store_of(rollout: &Path) -> PathBuf {
 }
 
 /// Where the rest of a file's session is. From a root: rollouts between its
-/// day and the day of its last write, since a child is spawned while the
-/// root runs and the root writes after every spawn. From a child: every
+/// day and the day of its thread's last write, in the root or a continuation
+/// of it, since a child is spawned while the thread runs and the thread
+/// writes after every spawn. From a child: every
 /// rollout in the tree, since the root may be in an earlier day. From an
 /// archived rollout: the rest of the archive, where its session was moved.
+/// A continuation searches like a child: its root is in an earlier day or
+/// the same one.
 pub fn related_paths(file: &SessionFile) -> Vec<PathBuf> {
     let paths = match file.role {
         _ if is_archived(&file.path) => file.path.parent().map(rollouts_in).unwrap_or_default(),
         FileRole::Root => {
-            let last = day_dir_floor(file.modified);
-            rollouts_from(&file.path)
+            let candidates = rollouts_from(&file.path);
+            // A rewound thread writes on in its continuations and never in
+            // the root again: the thread's last write is the latest of them.
+            let thread = thread_id_from_path(&file.path);
+            let last = candidates
+                .iter()
+                .filter(|p| is_continuation_name(p) && thread_id_from_path(p) == thread)
+                .map(|p| crate::provider::modified(p))
+                .fold(file.modified, std::cmp::max);
+            let last = day_dir_floor(last);
+            candidates
                 .into_iter()
                 .filter(|p| day_of(p).and_then(day_key).is_none_or(|d| d <= last))
                 .collect()
@@ -459,6 +478,96 @@ mod tests {
             "/x/rollout-compress-locked-a1b2.tmp"
         )));
         assert!(!is_rollout_file(Path::new("/x/rollout-x.jsonl.zst.tmp")));
+        // A rewound thread's later file: the thread's id, then the rollout's.
+        let cont = Path::new(
+            "/x/rollout-2026-12-25T19-15-57-01a2adfc-ad65-7900-92e8-26136f99cdbe_01a2adfc-d343-7f73-85fe-35ac9d3a2703.jsonl",
+        );
+        assert!(is_rollout_file(cont));
+        assert_eq!(
+            thread_id_from_path(cont).as_deref(),
+            Some("01a2adfc-ad65-7900-92e8-26136f99cdbe")
+        );
+        assert!(is_continuation_name(cont));
+        assert!(is_continuation_name(&cont.with_extension("jsonl.zst")));
+        assert!(!is_continuation_name(p));
+        // A second part that is not an id is not a rollout name.
+        assert_eq!(
+            thread_id_from_path(Path::new(
+                "/x/rollout-2026-12-25T19-15-57-01a2adfc-ad65-7900-92e8-26136f99cdbe_copy.jsonl"
+            )),
+            None
+        );
+    }
+
+    /// A rewound thread is one session over all its files: the first is the
+    /// root, each later one a continuation of it, wherever its day is. An id
+    /// lookup finds them all by name.
+    #[test]
+    fn a_rewound_thread_is_one_session_over_its_files() {
+        const THREAD: &str = "01a2adfc-ad65-7900-92e8-26136f99cdbe";
+        let home = crate::provider::env::scratch("codex-rewound");
+        let meta = |base: Option<(&str, u64)>| {
+            let base = base.map_or(String::new(), |(of, end)| {
+                format!(r#","history_base":{{"thread_id":"{of}","end_ordinal_exclusive":{end},"end_byte_offset":1}}"#)
+            });
+            format!(
+                r#"{{"timestamp":"2026-12-25T16:15:48Z","ordinal":0,"type":"session_meta","payload":{{"id":"{THREAD}","session_id":"{THREAD}","cwd":"/w","thread_source":"user"{base}}}}}"#
+            ) + "\n"
+        };
+        let first = home.join(format!(
+            "sessions/2026/12/24/rollout-2026-12-24T23-59-00-{THREAD}.jsonl"
+        ));
+        let r1 = "01a2adfc-d343-7f73-85fe-35ac9d3a2703";
+        let r2 = "01a2adfc-e7a0-7e01-bfff-f807b061ee0a";
+        let second = home.join(format!(
+            "sessions/2026/12/25/rollout-2026-12-25T19-15-57-{THREAD}_{r1}.jsonl"
+        ));
+        let third = home.join(format!(
+            "sessions/2026/12/25/rollout-2026-12-25T19-16-02-{THREAD}_{r2}.jsonl"
+        ));
+        for (path, text) in [
+            (&first, meta(None)),
+            (&second, meta(Some((THREAD, 23)))),
+            (&third, meta(Some((r1, 40)))),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        // Dated as a rewind the next day leaves them: the first file is
+        // never written again, so its last write is on its own day.
+        let at = |d: u32, h: u32| {
+            use chrono::TimeZone;
+            let t = chrono::Local
+                .with_ymd_and_hms(2026, 12, d, h, 0, 0)
+                .unwrap();
+            std::time::SystemTime::from(t)
+        };
+        for (path, t) in [
+            (&first, at(24, 23)),
+            (&second, at(25, 19)),
+            (&third, at(25, 20)),
+        ] {
+            let f = std::fs::File::options().write(true).open(path).unwrap();
+            f.set_modified(t).unwrap();
+        }
+        assert_eq!(session_file(&first).unwrap().role, FileRole::Root);
+        for later in [&second, &third] {
+            let f = session_file(later).unwrap();
+            assert_eq!(f.role, FileRole::Continuation);
+            assert_eq!(f.session, THREAD);
+        }
+        // Opened from any of its files, the session is the root plus both.
+        for from in [&first, &second, &third] {
+            let session =
+                crate::provider::open(&crate::provider::Target::Path(from.clone()), None).unwrap();
+            assert_eq!(session.root.path, first);
+            let mut later: Vec<_> = session.files.iter().map(|f| f.path.clone()).collect();
+            later.sort();
+            assert_eq!(later, vec![second.clone(), third.clone()]);
+        }
+        let by_id = paths_under(&home, &Scope::id("01a2adfc-ad65"));
+        assert_eq!(by_id.len(), 3);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// A rollout made plain again while its compressed copy is still there

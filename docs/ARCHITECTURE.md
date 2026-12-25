@@ -63,7 +63,9 @@ A provider answers questions about single paths in its own layout (`all_paths`,
 `session_file`, `related_paths`, `project_key`, `stream_for`, `sidecar`), and
 the core assembles sessions, resolves ids, diffs rescans and tails, once. Two
 consequences: the provider is read off a file's content, never its path or
-extension; and any file of a session opens the session, since every format
+extension (within its own layout a provider may still read what its format
+puts only in a name, as Codex's rewound files carry their rollout id); and any
+file of a session opens the session, since every format
 seen names the root from every file of it. Beneath both sits how the bytes are
 stored: a file compressed once finished (Codex's `.jsonl.zst`) is decoded by
 `provider::text`, told by its first bytes too, so no provider sees anything but
@@ -93,7 +95,10 @@ Why this is non-negotiable — three independent consumers demand it:
 - **Multi-file merge.** A provider may spread one session over several files
   (Claude: main transcript, `subagents/*.jsonl`, workflow `journal.jsonl`). They
   are tailed separately and interleave by timestamp; an agent's ending can be
-  read before its birth.
+  read before its birth. One agent can span files too: a Codex thread rewound to
+  an earlier prompt continues in a new file, read beside the first, so an
+  agent's tool calls and the root's prompts are kept in time order, not in the
+  order their files were read.
 - **Backward seek.** Folding is forward-only, so seeking into the past re-folds
   the model from `items[0..target]` from a **snapshot ladder** rung when one is
   available, from item zero when it is not. Either way it must land on exactly

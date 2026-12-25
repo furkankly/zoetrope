@@ -494,7 +494,7 @@ fn project_dirs_in(projects: &Path, name: &str) -> Vec<PathBuf> {
 pub fn stream_for(file: &SessionFile) -> super::Stream {
     use super::{Source, Stream};
     let source = match &file.role {
-        FileRole::Root => Source::Main,
+        FileRole::Root | FileRole::Continuation => Source::Main,
         FileRole::Agent { .. } => {
             Source::Sub(agent_id_from_filename(&file.path).unwrap_or_else(|| file.session.clone()))
         }

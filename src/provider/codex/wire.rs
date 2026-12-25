@@ -89,6 +89,19 @@ pub struct SessionMeta {
     /// First ordinal that is this thread's own; lines below it are the
     /// parent's history, replayed so the child has context.
     pub subagent_history_start_ordinal: Option<u64>,
+    /// The earlier history this file continues, by pointer instead of by
+    /// copy: set on a rewound thread's new file, and on a fork.
+    pub history_base: Option<HistoryBase>,
+}
+
+/// Where a file's inherited history ends in the file it continues.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HistoryBase {
+    /// Despite the name, the rollout id of the file continued: the thread id
+    /// for a thread's first file, the id after the `_` for a later one.
+    pub thread_id: Option<String>,
+    pub end_ordinal_exclusive: Option<u64>,
+    pub end_byte_offset: Option<u64>,
 }
 
 impl SessionMeta {

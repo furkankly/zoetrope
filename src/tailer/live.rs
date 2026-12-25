@@ -720,6 +720,74 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    /// A thread rewound while zoe follows it continues in a new file: the
+    /// rescan takes it as more of the root's transcript, its turns stream in
+    /// on the same agent, and nothing resets, since nothing already shown
+    /// is taken back. Built from a real 0.180.0 rewind.
+    #[tokio::test]
+    async fn a_rewound_thread_streams_on_into_its_new_file() {
+        let Some(fixtures) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let src = fixtures.join("cli-0.180.0-rewind/2026/12/25");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        // By name: the root, then the continuations in the order written.
+        files.sort();
+        let home = crate::provider::env::scratch("codex-rewind-live");
+        let day = home.join("sessions/2026/12/25");
+        std::fs::create_dir_all(&day).unwrap();
+        let place = |from: &PathBuf| {
+            let to = day.join(from.file_name().unwrap());
+            std::fs::copy(from, &to).unwrap();
+            to
+        };
+        let (tx, mut rx) = mpsc::channel(256);
+        let drain = |rx: &mut mpsc::Receiver<UiEvent>| {
+            let (mut prompts, mut resets) = (0, 0);
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    UiEvent::Batch { statements, .. } => {
+                        prompts += statements
+                            .iter()
+                            .flat_map(|s| &s.facts)
+                            .filter(|f| matches!(f.kind, crate::fact::FactKind::Prompt(_)))
+                            .count()
+                    }
+                    UiEvent::SessionReset { .. } => resets += 1,
+                    _ => {}
+                }
+            }
+            (prompts, resets)
+        };
+
+        // Before the rewind: the root alone, all three of its turns.
+        let root = place(&files[0]);
+        let session = open(&Target::Path(root), None).unwrap();
+        assert!(session.files.is_empty());
+        let mut live = LiveSession::new(session, None, None);
+        assert_eq!(poll_live(&mut live, "x", &tx).await, None);
+        assert_eq!(drain(&mut rx), (3, 0));
+
+        // Each rewind: one new file, its turns added, nothing reset.
+        for (cont, turns) in [(&files[1], 2), (&files[2], 1)] {
+            place(cont);
+            assert_eq!(poll_live(&mut live, "x", &tx).await, None);
+            assert_eq!(drain(&mut rx), (turns, 0));
+        }
+        assert_eq!(live.session.files.len(), 2);
+        assert!(
+            live.session
+                .files
+                .iter()
+                .all(|f| f.role == crate::provider::FileRole::Continuation)
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
     #[tokio::test]
     async fn tracked_file_truncation_reattaches() {
         use std::io::Write;
