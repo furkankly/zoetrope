@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::fact::Statement;
 use crate::provider::{
-    OpenError, Provider, ReadMode, Scope, Session, SessionFile, Stream, Target, open, sweep,
+    OpenError, Provider, ReadMode, Scope, Session, SessionFile, Stream, Target, open, sweep, text,
 };
 
 use super::bytes::{ReadResult, TailState, read_appended};
@@ -150,9 +150,15 @@ impl LiveSession {
         self.tracked.insert(file.path.clone(), (stream, state));
     }
 
-    /// The target that re-attaches this same session from scratch.
+    /// The target that re-attaches this same session from scratch: its root,
+    /// or the plain file a compressed root was made back into, to be written
+    /// to (see [`read_appended`]).
     fn reattach(&self) -> Target {
-        Target::Path(self.root_path().to_path_buf())
+        let root = self.root_path();
+        let path = text::plain_sibling(root)
+            .filter(|plain| plain.is_file())
+            .unwrap_or_else(|| root.to_path_buf());
+        Target::Path(path)
     }
 }
 
@@ -427,7 +433,7 @@ fn emit_whole(
     if seen.contains(&file.path) {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(&file.path) else {
+    let Ok(text) = text::read_to_string(&file.path) else {
         return;
     };
     let Some(statement) = provider.sidecar(file, &text) else {
@@ -632,6 +638,86 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Codex session whose rollouts are all compressed: replayed, its tail
+    /// adopts the bulk parse and stays quiet (a compressed file is shorter
+    /// than its decoded offset, which must not read as a truncation); tailed
+    /// from nothing, it states everything once. When Codex makes the root
+    /// plain again to append to it, the session re-attaches on the plain file.
+    #[tokio::test]
+    async fn a_compressed_session_is_read_once_and_reattaches_when_made_plain() {
+        let Some(fixtures) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let src = fixtures.join("cli-0.153.4/2026/09/07");
+        let home = crate::provider::env::scratch("codex-sealed");
+        let day = home.join("sessions/2026/09/07");
+        std::fs::create_dir_all(&day).unwrap();
+        let mut plain: Vec<PathBuf> = std::fs::read_dir(&src)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        plain.sort();
+        for rollout in &plain {
+            let bytes = std::fs::read(rollout).unwrap();
+            let to = day
+                .join(rollout.file_name().unwrap())
+                .with_extension("jsonl.zst");
+            std::fs::write(to, text::compress(&bytes)).unwrap();
+        }
+        let root_zst = day
+            .join(plain[0].file_name().unwrap())
+            .with_extension("jsonl.zst");
+        let (tx, mut rx) = mpsc::channel(64);
+        let drain = |rx: &mut mpsc::Receiver<UiEvent>| {
+            let (mut said, mut resets) = (0, 0);
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    UiEvent::Batch { statements, .. } => said += statements.len(),
+                    UiEvent::SessionReset { .. } => resets += 1,
+                    _ => {}
+                }
+            }
+            (said, resets)
+        };
+
+        // Replayed: the tail adopts the bulk parse and has nothing to add.
+        let session = open(&Target::Path(root_zst.clone()), None).unwrap();
+        assert_eq!(session.files.len(), plain.len() - 1);
+        let (items, _info, seed) = crate::tailer::replay::build_replay(&session);
+        assert!(!items.is_empty());
+        let mut live = LiveSession::new(session, None, None);
+        live.seed(seed);
+        for _ in 0..3 {
+            assert_eq!(poll_live(&mut live, "x", &tx).await, None);
+        }
+        assert_eq!(drain(&mut rx), (0, 0));
+
+        // Tailed from nothing: everything once, then nothing.
+        let session = open(&Target::Path(root_zst.clone()), None).unwrap();
+        let mut live = LiveSession::new(session, None, None);
+        assert_eq!(poll_live(&mut live, "x", &tx).await, None);
+        let (said, _) = drain(&mut rx);
+        assert!(said > 0);
+        assert_eq!(poll_live(&mut live, "x", &tx).await, None);
+        assert_eq!(drain(&mut rx), (0, 0));
+
+        // Made plain again beside its compressed copy: re-attach on the plain root.
+        let root_plain = day.join(plain[0].file_name().unwrap());
+        std::fs::copy(&plain[0], &root_plain).unwrap();
+        assert_eq!(
+            poll_live(&mut live, "x", &tx).await,
+            Some(Target::Path(root_plain.clone()))
+        );
+        assert_eq!(drain(&mut rx).1, 1);
+        // And the compressed copy gone, the plain root opens the whole session.
+        std::fs::remove_file(&root_zst).unwrap();
+        let session = open(&Target::Path(root_plain), None).unwrap();
+        assert_eq!(session.files.len(), plain.len() - 1);
+
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]

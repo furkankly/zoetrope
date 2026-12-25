@@ -75,6 +75,9 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod env;
 pub(crate) mod summary;
+// Beneath every provider: a file's bytes as text, decompressed if need be.
+// Public for the feeders outside this crate (`inspect`, the browser).
+pub mod text;
 
 #[cfg(test)]
 pub(crate) mod harness;
@@ -568,9 +571,8 @@ fn expand(file: SessionFile) -> Result<Session, OpenError> {
 
 /// The first non-blank line of a file, for [`provider_of`].
 fn read_head(path: &Path) -> Option<String> {
-    use std::io::{BufRead, BufReader};
-    let file = std::fs::File::open(path).ok()?;
-    let mut reader = BufReader::new(file);
+    use std::io::BufRead;
+    let mut reader = text::reader(path).ok()?;
     let mut line = String::new();
     while reader.read_line(&mut line).ok()? > 0 {
         if !line.trim().is_empty() {

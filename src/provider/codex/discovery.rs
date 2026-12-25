@@ -10,11 +10,20 @@
 //!
 //! Children of one session land in the root's date directory or a later one,
 //! never earlier, which is what bounds the search for a session's files.
+//!
+//! A rollout untouched for a week may be compressed in place, behind Codex's
+//! `local_thread_store_compression` feature: `<name>.jsonl` becomes
+//! `<name>.jsonl.zst`, the same text as zstd, with the same modification time.
+//! Codex makes it plain again before appending, so for a moment both can
+//! exist; then the plain one is the rollout, as Codex reads it. Decoding is
+//! beneath the provider ([`text`](crate::provider::text)); here a compressed
+//! rollout is only a second spelling of the name.
 
 use std::path::{Path, PathBuf};
 
 use super::wire::{Payload, SessionMeta, parse_line};
 use crate::provider::env::{Env, System, distinct};
+use crate::provider::text;
 
 /// The Codex homes to look in: the one Codex would use here, then those
 /// listed in `ZOE_CODEX_HOMES`, for sessions started with another `CODEX_HOME`.
@@ -55,7 +64,8 @@ fn is_archived(rollout: &Path) -> bool {
         .is_some_and(|n| n == ARCHIVED)
 }
 
-/// Every rollout file directly in `dir`, in path order.
+/// Every rollout file directly in `dir`, in path order: one per rollout, the
+/// plain file when a compressed one of the same name is beside it.
 fn rollouts_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -66,23 +76,30 @@ fn rollouts_in(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| is_rollout_file(p))
         .collect();
     files.sort();
+    let all: std::collections::HashSet<PathBuf> = files.iter().cloned().collect();
+    files.retain(|p| text::plain_sibling(p).is_none_or(|plain| !all.contains(&plain)));
     files
 }
 
-/// Whether a path is shaped like a rollout file. Shape only; the first line
-/// decides what it is.
+/// A rollout file's name without `.jsonl` or `.jsonl.zst`, if it is shaped
+/// like one.
+fn rollout_stem(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".zst").unwrap_or(name);
+    stem.strip_suffix(".jsonl")
+        .filter(|s| s.starts_with("rollout-"))
+}
+
+/// Whether a path is shaped like a rollout file, plain or compressed. Shape
+/// only; the first line decides what it is.
 pub fn is_rollout_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "jsonl")
-        && path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("rollout-"))
+    rollout_stem(path).is_some()
 }
 
 /// The thread id a rollout file name ends in, if it is shaped like one.
 /// Cheaper than reading the file; the file's meta is the truth.
 pub fn thread_id_from_path(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
+    let stem = rollout_stem(path)?;
     // rollout-2026-08-26T18-30-09-<uuid>: the uuid is the last 36 chars.
     let id = stem.get(stem.len().checked_sub(36)?..)?;
     (id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
@@ -91,10 +108,9 @@ pub fn thread_id_from_path(path: &Path) -> Option<String> {
 
 /// Read a rollout's own `session_meta`: the first line, when it is one.
 pub fn read_meta(path: &Path) -> Option<SessionMeta> {
-    use std::io::{BufRead, BufReader};
-    let file = std::fs::File::open(path).ok()?;
+    use std::io::BufRead;
     let mut first = String::new();
-    BufReader::new(file).read_line(&mut first).ok()?;
+    text::reader(path).ok()?.read_line(&mut first).ok()?;
     match parse_line(&first)?.payload {
         Payload::SessionMeta(m) => Some(*m),
         _ => None,
@@ -434,5 +450,53 @@ mod tests {
             thread_id_from_path(Path::new("/x/rollout-short.jsonl")),
             None
         );
+        // Compressed, the same rollout by the same id.
+        let zst = p.with_extension("jsonl.zst");
+        assert!(is_rollout_file(&zst));
+        assert_eq!(thread_id_from_path(&zst), thread_id_from_path(p));
+        // Codex's own temporary files are not rollouts.
+        assert!(!is_rollout_file(Path::new(
+            "/x/rollout-compress-locked-a1b2.tmp"
+        )));
+        assert!(!is_rollout_file(Path::new("/x/rollout-x.jsonl.zst.tmp")));
+    }
+
+    /// A rollout made plain again while its compressed copy is still there
+    /// (Codex publishes the one, then removes the other) is one rollout: the
+    /// plain one, as Codex reads it. A compressed rollout alone is found, and
+    /// opens its session like a plain one.
+    #[test]
+    fn a_plain_rollout_hides_its_compressed_copy() {
+        let Some(dir) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let day = dir.join("cli-0.153.4/2026/09/07");
+        let home = crate::provider::env::scratch("codex-siblings");
+        let copy = home.join("sessions/2026/09/07");
+        std::fs::create_dir_all(&copy).unwrap();
+        let plain = rollouts_in(&day);
+        for rollout in &plain {
+            let bytes = std::fs::read(rollout).unwrap();
+            let to = copy.join(rollout.file_name().unwrap());
+            std::fs::write(to.with_extension("jsonl.zst"), text::compress(&bytes)).unwrap();
+        }
+        // Every rollout compressed: all found, and the root's session whole.
+        let found = rollouts_in(&copy);
+        assert_eq!(found.len(), plain.len());
+        assert!(found.iter().all(|p| text::plain_sibling(p).is_some()));
+        let root = found
+            .iter()
+            .filter_map(|p| session_file(p))
+            .find(|f| f.role == FileRole::Root)
+            .unwrap();
+        let session =
+            crate::provider::open(&crate::provider::Target::Path(root.path), None).unwrap();
+        assert_eq!(session.files.len(), plain.len() - 1);
+        // One made plain again beside its compressed copy: the plain one counts.
+        std::fs::copy(&plain[1], copy.join(plain[1].file_name().unwrap())).unwrap();
+        let found = rollouts_in(&copy);
+        assert_eq!(found.len(), plain.len());
+        assert!(found.contains(&copy.join(plain[1].file_name().unwrap())));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

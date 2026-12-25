@@ -404,6 +404,16 @@ pub fn zoetrope_session_file(path: String, head: String) -> String {
     }
 }
 
+/// A compressed file's text (a Codex rollout compressed once finished,
+/// `.jsonl.zst`), decoded by the same code the native reader uses. The page
+/// hands over the bytes of a file whose first bytes are zstd's; `undefined`
+/// when they do not decode, or not to UTF-8.
+#[wasm_bindgen]
+pub fn zoetrope_inflate(bytes: Vec<u8>) -> Option<String> {
+    let text = zoetrope::provider::text::decode(bytes).ok()?;
+    String::from_utf8(text).ok()
+}
+
 /// Map a browser key to an app action, mirroring the native handler: app-level
 /// transport/camera/overlay keys act directly; navigation/viewport keys forward
 /// to the flow.
