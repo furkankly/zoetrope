@@ -2,7 +2,8 @@ name: Website
 
 # The /app route is the library itself compiled to WASM (web/wasm, via trunk),
 # so a change to src/ can break the site just as easily as a change to web/.
-# Both are triggers; both are built on PRs and only deployed from main.
+# Both are triggers; both are built on PRs and only deployed from main. The
+# README is one too, for the checks on its translations.
 on:
   push:
     branches: [main]
@@ -12,6 +13,7 @@ on:
       - "assets/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "README*.md"
       - ".github/workflows/website.yml"
   pull_request:
     paths:
@@ -20,6 +22,7 @@ on:
       - "assets/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "README*.md"
       - ".github/workflows/website.yml"
   workflow_dispatch:
 
@@ -71,6 +74,12 @@ jobs:
       - name: Install website dependencies
         working-directory: web
         run: pnpm install --frozen-lockfile
+
+      # The page's words in each language and the README's translations. A
+      # translation that falls behind the English is a warning, not a failure.
+      - name: Check translations
+        working-directory: web
+        run: pnpm test
 
       - name: Build
         working-directory: web

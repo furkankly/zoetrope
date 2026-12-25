@@ -3,42 +3,13 @@
 //! First written by CasterWx in #11; carried over here and checked against the
 //! glossary below.
 //!
-//! The glossary below holds one word per idea, used the same everywhere in this
-//! table, and a test holds the table to it. Keys (`q`, `esc`, `space`, `tab`)
+//! The glossary in `glossary.zh.json` holds one word per idea, and the words to
+//! avoid for it; the tests hold this table, the browser app's and the Chinese
+//! README to it. Keys (`q`, `esc`, `space`, `tab`)
 //! stay as printed on the keyboard. A half-width space separates Chinese from a
 //! Latin word, which a test also checks; none goes inside a Chinese phrase.
 
 use super::Strs;
-
-/// English terms and the word this table uses for each, wherever the English
-/// says the term (a plural counts). A term kept in Latin letters maps to itself.
-/// `every_language_keeps_its_glossary` fails on a text that says the term in
-/// English but doesn't use the word, and on a term no text says.
-#[cfg(test)]
-pub(super) const GLOSSARY: &[(&str, &str)] = &[
-    // Kept: what Claude Code and Codex call it, and how Chinese developers say it.
-    ("agent", "agent"),
-    ("subagent", "子 agent"),
-    // Not 直播, which means broadcasting.
-    ("live", "实时"),
-    ("session", "会话"),
-    ("prompt", "提示词"),
-    ("tool", "工具"),
-    ("tool call", "工具调用"),
-    // `tok` is English's short form; Chinese developer writing keeps "token".
-    ("tok", "token"),
-    ("replay", "回放"),
-    ("timeline", "时间线"),
-    ("overview", "总览"),
-    ("follow", "跟随"),
-    ("idle", "空闲"),
-    ("running", "运行中"),
-    ("done", "已完成"),
-    ("failed", "失败"),
-    ("pause", "暂停"),
-    // A past moment of the session.
-    ("history", "回看"),
-];
 
 /// Words that read the same as English on purpose.
 #[cfg(test)]

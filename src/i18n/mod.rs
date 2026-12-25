@@ -54,6 +54,15 @@ impl Locale {
         }
     }
 
+    /// The language's BCP 47 tag, as `<html lang>` takes it. [`Locale::from_tag`]
+    /// reads it back.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Locale::En => "en",
+            Locale::ZhHans => "zh-CN",
+        }
+    }
+
     /// The next language in the `L` cycle.
     pub fn next(self) -> Locale {
         let i = Self::ALL.iter().position(|&l| l == self).unwrap_or(0);
@@ -347,6 +356,13 @@ mod tests {
     }
 
     #[test]
+    fn every_tag_reads_back_as_its_language() {
+        for locale in Locale::ALL {
+            assert_eq!(Locale::from_tag(locale.tag()), Some(locale));
+        }
+    }
+
+    #[test]
     fn l_cycles_through_every_language() {
         let mut seen = vec![Locale::En];
         let mut l = Locale::En.next();
@@ -457,22 +473,54 @@ mod tests {
         })
     }
 
+    /// One glossary entry: an English term, the word a language uses for it,
+    /// and words that language must not use for it.
+    #[derive(serde::Deserialize)]
+    struct Term {
+        en: String,
+        zh: String,
+        #[serde(default)]
+        avoid: Vec<String>,
+        /// English phrases where the term means something else (`live in`).
+        #[serde(default)]
+        unless: Vec<String>,
+    }
+
+    /// The Chinese glossary, shared with the browser app's tests.
+    fn glossary_zh() -> Vec<Term> {
+        serde_json::from_str(include_str!("glossary.zh.json")).expect("glossary.zh.json parses")
+    }
+
     #[test]
     fn every_language_keeps_its_glossary() {
-        let glossaries: [(Locale, &[(&str, &str)]); 1] = [(Locale::ZhHans, zh_hans::GLOSSARY)];
+        let glossaries = [(Locale::ZhHans, glossary_zh())];
         for (locale, glossary) in glossaries {
             let texts = texts(locale);
-            for &(term, word) in glossary {
-                let uses: Vec<_> = texts.iter().filter(|(_, en, _)| says(en, term)).collect();
-                assert!(
-                    !uses.is_empty(),
-                    "{locale:?}: no English text says {term:?}, so the glossary entry checks nothing"
-                );
-                for (name, en, text) in uses {
+            for term in &glossary {
+                let says_term = |en: &str| {
+                    let mut en = en.to_lowercase();
+                    for phrase in &term.unless {
+                        en = en.replace(phrase.as_str(), " ");
+                    }
+                    says(&en, &term.en)
+                };
+                for (name, en, text) in texts.iter().filter(|(_, en, _)| says_term(en)) {
                     assert!(
-                        text.contains(word),
-                        "{locale:?} {name}: the English {en:?} says {term:?}, so it should use {word:?}, not {text:?}"
+                        text.contains(&term.zh),
+                        "{locale:?} {name}: the English {en:?} says {:?}, so it should use {:?}, not {text:?}",
+                        term.en,
+                        term.zh
                     );
+                }
+                for (name, _, text) in &texts {
+                    for avoid in &term.avoid {
+                        assert!(
+                            !text.contains(avoid.as_str()),
+                            "{locale:?} {name}: {text:?} uses {avoid:?}; the glossary says {:?} for {:?}",
+                            term.zh,
+                            term.en
+                        );
+                    }
                 }
             }
         }

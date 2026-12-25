@@ -25,7 +25,7 @@
 #
 # The GIFs stay in web/public too, as the <video> fallback. If that fallback is
 # ever judged not worth its deploy size, delete the copies AND the nested <img>
-# in web/src/pages/index.astro — one without the other is what actually breaks.
+# in web/src/components/Landing.astro — one without the other is what actually breaks.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

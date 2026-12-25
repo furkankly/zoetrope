@@ -7,11 +7,22 @@
 // especially: crawlers do not resolve it against the page, and a relative one
 // is simply dropped. Building it from `site` also means it can never point at a
 // preview deploy.
+//
+// Each page exists in every language (src/i18n/site.ts), so it names the
+// others with hreflang alternates, English as the x-default. Starlight does
+// the same for the docs.
+import { ALL, LANGS, langOf, localized } from '../i18n/site.ts';
+
 interface Props {
   title: string;
   description: string;
+  /** The page's path in English, as `/app/`. */
+  path: string;
 }
-const { title, description } = Astro.props;
+const { title, description, path } = Astro.props;
+const lang = langOf(Astro.currentLocale);
+const abs = (p: string) => (Astro.site ? new URL(p, Astro.site).href : undefined);
+const alternates = ALL.map((l) => ({ tag: LANGS[l].tag, href: abs(localized(l, path)) }));
 
 const canonical = Astro.site
   ? new URL(Astro.url.pathname, Astro.site).href
@@ -23,9 +34,12 @@ const IMAGE_ALT =
 ---
 
 {canonical && <link rel="canonical" href={canonical} />}
+{alternates.map((a) => a.href && <link rel="alternate" hreflang={a.tag} href={a.href} />)}
+{abs(path) && <link rel="alternate" hreflang="x-default" href={abs(path)} />}
 
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="zoetrope" />
+<meta property="og:locale" content={LANGS[lang].tag.replace('-', '_')} />
 {canonical && <meta property="og:url" content={canonical} />}
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />

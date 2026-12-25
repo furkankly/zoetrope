@@ -27,6 +27,7 @@ use ratzilla::{WebGl2Backend, WebRenderer};
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
 
+use zoetrope::i18n::Locale;
 use zoetrope::state::{App, Camera, Mode};
 use zoetrope::tailer::{Bundle, UiEvent};
 
@@ -124,12 +125,36 @@ thread_local! {
     static BUNDLE: RefCell<Option<Bundle>> = const { RefCell::new(None) };
 }
 
+/// The page's language, which `<html lang>` carries from the build: `/app/` is
+/// English, `/zh-cn/app/` Chinese. The page decides; the canvas reads it, so
+/// the rule lives in one place.
+fn page_locale() -> Locale {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+        .and_then(|html| html.get_attribute("lang"))
+        .and_then(|tag| Locale::from_tag(&tag))
+        .unwrap_or_default()
+}
+
+/// Tell the page the canvas switched language: it follows `<html lang>`,
+/// rewording its own text and moving to that language's address.
+fn set_page_locale(locale: Locale) {
+    if let Some(html) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
+        let _ = html.set_attribute("lang", locale.tag());
+    }
+}
+
 fn main() -> io::Result<()> {
     console_error_panic_hook::set_once();
 
     // Build the App from the bundled session, the way a dropped one is built.
     let (bundle, items, info) = Bundle::load(DEMO_FILES).expect("the bundled demo is a session");
     let mut app = App::new("demo".to_string(), Mode::Replay);
+    app.locale = page_locale();
     app.handle_ui_event(UiEvent::ReplayLoaded {
         session_id: "demo".to_string(),
         items,
@@ -288,6 +313,7 @@ pub fn zoetrope_load(files_json: String, live: bool) -> String {
 
     let mode = if live { Mode::Live } else { Mode::Replay };
     let mut next = App::new(LOADED_SESSION_ID.to_string(), mode);
+    next.locale = page_locale();
     next.handle_ui_event(UiEvent::ReplayLoaded {
         session_id: LOADED_SESSION_ID.to_string(),
         items,
@@ -339,6 +365,21 @@ pub fn zoetrope_append(files_json: String) -> String {
         }
     });
     summary
+}
+
+/// Switch the language from the page (its language link), as `L` does from
+/// the canvas: a tag such as `zh-CN`. A tag without a table changes nothing.
+#[wasm_bindgen]
+pub fn zoetrope_set_locale(tag: String) {
+    let Some(locale) = Locale::from_tag(&tag) else {
+        return;
+    };
+    APP.with(|cell| {
+        if let Some(rc) = cell.borrow().as_ref() {
+            rc.borrow_mut().set_locale(locale);
+        }
+    });
+    set_page_locale(locale);
 }
 
 /// What a file is, from the path it came with and its first line: the same
@@ -406,7 +447,11 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
             return;
         }
         // The next language. Shift-l only: plain `l` pans.
-        RKeyCode::Char('L') => return app.set_locale(app.locale.next()),
+        RKeyCode::Char('L') => {
+            app.set_locale(app.locale.next());
+            set_page_locale(app.locale);
+            return;
+        }
 
         // Detail-panel scroll when an agent is selected; else fall through so
         // h/j/k/l pan the graph.
