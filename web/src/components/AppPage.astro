@@ -734,7 +734,8 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
       const SPAWNS_RE = {
         claude: /"name":"(?:Agent|Task|Workflow)"/,
         codex: /"name":"spawn_agent"/,
-        pi: /"sessionFile":"|"customType":"(?:subagents:record|subagent-notify)"/,
+        // pi extensions' records of the agents they ran; omp's task results.
+        pi: /"sessionFile":"|"customType":"(?:subagents:record|subagent-notify)"|"projectAgentsDir":/,
       };
       const MAIN_ONLY = { claude: 'mainOnlyClaude', codex: 'mainOnlyCodex', pi: 'mainOnlyPi' };
 
