@@ -334,9 +334,27 @@ impl SessionModel {
     /// Ensure an agent of `kind` exists under `id`, returning whether it was
     /// newly created (a structural change).
     fn ensure_agent(&mut self, id: &str, kind: AgentKind) -> bool {
-        if self.agents.contains_key(id) {
-            return false;
+        match self.agents.get(id) {
+            // A group stood in for a parent named before it spoke. Now it
+            // has: it was an agent all along, and none of what the group was
+            // (its rolled-up status, the parent it was given) is its own.
+            Some(a) if a.kind == AgentKind::Group && kind != AgentKind::Group => {
+                let info = self.fresh_agent(id, kind);
+                self.agents.insert(id.to_string(), info);
+                return true;
+            }
+            Some(_) => return false,
+            None => {}
         }
+        let info = self.fresh_agent(id, kind);
+        self.agents.insert(id.to_string(), info);
+        self.spawn_order.push_back(id.to_string());
+        true
+    }
+
+    /// An agent as its first record makes it, with the facts about it that
+    /// arrived before it did.
+    fn fresh_agent(&self, id: &str, kind: AgentKind) -> AgentInfo {
         let mut info = AgentInfo::new(kind);
         // Facts ABOUT this agent may have arrived before it did.
         if let Some(&status) = self.ended.get(id) {
@@ -347,9 +365,7 @@ impl SessionModel {
             info.agent_type = agent_type.clone();
             info.description = description.clone();
         }
-        self.agents.insert(id.to_string(), info);
-        self.spawn_order.push_back(id.to_string());
-        true
+        info
     }
 
     fn note_activity(&mut self, ts: Option<DateTime<Utc>>) {
@@ -396,9 +412,9 @@ impl SessionModel {
                 FactKind::Agent { kind, parent, .. } => {
                     // A parent named before it has spoken is a group: the only
                     // node born from its first child rather than its own record.
-                    // No format seen so far names a parent that later speaks
-                    // for itself (Claude's groups never do); if one appears,
-                    // this is where the placeholder's kind would be revisited.
+                    // Claude's groups never speak; a pi agent's own agent can be
+                    // read before it, and then it becomes the agent it is when
+                    // it speaks (`ensure_agent`).
                     if let Some(p) = parent
                         && !self.agents.contains_key(p)
                     {
@@ -2041,6 +2057,43 @@ mod tests {
             entry: entry(line),
         });
         assert_eq!(m.agent("wfsub1").unwrap().status, AgentStatus::Done);
+    }
+
+    /// An agent's own agent read before it names it as its parent: a group
+    /// stands in until the parent speaks, and then is the agent it is, with
+    /// none of what the group was.
+    #[test]
+    fn a_parent_named_before_it_speaks_becomes_itself_when_it_does() {
+        let mut m = SessionModel::new("s1".into());
+        let agent = |id: &str, parent: &str| Fact {
+            agent: Some(id.into()),
+            ts: None,
+            kind: FactKind::Agent {
+                kind: AgentKind::Subagent,
+                parent: Some(parent.into()),
+                agent_type: None,
+                description: None,
+                spawned_by: None,
+                interactive: false,
+            },
+        };
+        m.apply_fact(&agent("A/B", "A"));
+        m.apply_fact(&Fact {
+            agent: Some("A/B".into()),
+            ts: None,
+            kind: FactKind::Ended(AgentStatus::Done),
+        });
+        m.recompute_group_status();
+        assert_eq!(m.agent("A").unwrap().kind, AgentKind::Group);
+        assert_eq!(m.agent("A").unwrap().status, AgentStatus::Done);
+        assert!(m.apply_fact(&agent("A", "X")), "structure changed");
+        m.recompute_group_status();
+        let a = m.agent("A").unwrap();
+        assert_eq!(a.kind, AgentKind::Subagent);
+        assert_eq!(a.parent.as_deref(), Some("X"));
+        assert_eq!(a.status, AgentStatus::Running);
+        assert_eq!(m.agent("A/B").unwrap().parent.as_deref(), Some("A"));
+        assert_eq!(m.spawn_order.iter().filter(|id| *id == "A").count(), 1);
     }
 
     #[test]
