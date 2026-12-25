@@ -497,8 +497,12 @@ def start_follow(run_id, workdir, out_dir, env):
     sock = f"{SCRATCH_MARK}{run_id}"
     subprocess.run(["tmux", "-L", sock, "kill-session", "-t", "follow"], capture_output=True)
     # zoe looks where the agent writes: a capture's own pi agent directory or
-    # omp home too.
-    where = ""
+    # omp home too, so it runs in the agent's environment, with what the
+    # capture removed removed (a session directory of the user's would
+    # outrank the capture's own) and what it set set.
+    where = "env "
+    for k in sorted(set(os.environ) - set(env)):
+        where += f"-u {shlex.quote(k)} "
     for k in ("PI_CODING_AGENT_DIR", "HOME"):
         if env.get(k) and env[k] != os.environ.get(k):
             where += f"{k}={shlex.quote(env[k])} "
@@ -551,6 +555,11 @@ def cmd_capture(args):
     if sc["agent"] == "omp":
         home = omp_home(run_id, args.scenario)
         add, overlay, model = make_omp_home(home, sc.get("omp_config"))
+        # omp reads its directories from these before its home: left set,
+        # the capture would write into the user's store.
+        for k in ("PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_CONFIG_DIR",
+                  "XDG_DATA_HOME"):
+            env.pop(k, None)
         env.update(add)
         sc["_omp_flags"] = model + (["--config", overlay] if overlay else [])
         store = os.path.join(home, ".omp", "agent", "sessions")
@@ -781,6 +790,10 @@ def fixture_name(m, scenario):
 def fixture_files(m, transcript):
     """(source, path inside the fixture) for every file zoe reads. Nothing else is kept."""
     out = []
+    root_dir = transcript
+    if m["agent"] in ("pi", "omp"):
+        name = os.path.basename(m["root"])
+        root_dir = next((d for d, _dirs, files in os.walk(transcript) if name in files), transcript)
     for dirpath, _dirs, files in os.walk(transcript):
         for f in files:
             src = os.path.join(dirpath, f)
@@ -791,9 +804,10 @@ def fixture_files(m, transcript):
                 continue
             if m["agent"] in ("pi", "omp"):
                 # Kept as a --session-dir holds it: the root, and the folder
-                # named after it, without the folder for the scratch path.
+                # named after it, without the folder the root sits in (the
+                # scratch path's, unless the store was a session directory).
                 if f.endswith(".jsonl") and pi_header(src):
-                    out.append((src, os.path.join(*rel.split(os.sep)[1:])))
+                    out.append((src, os.path.relpath(src, root_dir)))
                 continue
             parts = rel.split(os.sep)[1:]  # drop the project folder
             sid = m["session_id"]
