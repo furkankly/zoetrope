@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:9323f1cde9fa -->
+<!-- translated from README.md sha256:e5ec95fb7b67 -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -45,9 +45,20 @@ Claude Code 和 Codex 会为每个会话写一份记录（transcript）。zoetro
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://claude.com/claude-code) | `~/.claude/projects/` | ✓ | ✓ | ✓ 会话和子 agent |
 | [Codex](https://openai.com/codex/) CLI 和桌面应用 | `~/.codex/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
+| [pi](https://github.com/earendil-works/pi) | `~/.pi/agent/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
+| [omp](https://omp.sh) | `~/.omp/agent/sessions/`，以及 `omp gc` 归档后的 `archive/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
 
 zoetrope 可以从会话的任意一个文件读入整个会话，并按内容区分格式，
-所以 `zoe <file>` 对两种格式都适用，`zoe <id>` 也能在两者中按 id 找到会话。
+所以 `zoe <file>` 对这些格式都适用，`zoe <id>` 也能在所有格式中按 id 找到会话。
+
+pi 本身没有子 agent，由扩展提供。只要扩展把它启动的 agent 的会话记录放在以该会话命名的文件夹里，
+zoetrope 就能找到这些 agent；对于
+[pi-subagents](https://www.npmjs.com/package/pi-subagents)、
+[@tintinweb/pi-subagents](https://www.npmjs.com/package/@tintinweb/pi-subagents)
+和 [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents)，
+它还能读出每个 agent 是如何结束的。其他扩展的 agent 在安静下来后视为结束。
+不保留 agent 会话记录的扩展，就没有可画的内容。omp 自带的 `task` 工具会被完整读取，
+包括嵌套的 agent；omp 17.0.0 之前的会话会显示为 pi。
 
 ![zoetrope 把一个 Codex CLI 会话回放成流程图](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -90,7 +101,7 @@ cargo build --release
 里的插件可以直接在 `zoe` 中打开那个会话，不需要你指定文件或 id。
 
 ```bash
-herdr integration install claude          # and/or codex, so Herdr learns session ids
+herdr integration install claude          # and/or codex, pi, omp, so Herdr learns sessions
 herdr plugin install furkankly/zoetrope/herdr-plugin
 herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 ```
@@ -123,7 +134,9 @@ zoe inspect <file|id>        # print the session tree and exit (no TUI)
 
 zoe 会到 agent 写入的地方去找。对 Claude Code 来说是 `~/.claude`，或者它启动时的
 `CLAUDE_CONFIG_DIR`，可以在 shell、`~/.claude/settings.json`
-或托管设置中设置。对 Codex 来说是 `~/.codex`，或者 `CODEX_HOME`。在与 agent
+或托管设置中设置。对 Codex 来说是 `~/.codex`，或者 `CODEX_HOME`。对 pi 来说是
+`~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`。对 omp 来说是
+`~/.omp/agent` 及其 profile，或者同样这两个变量。在与 agent
 相同的环境中运行 zoe，它就能找到会话。
 
 如果你的会话分布在多个地方，比如一个工作账号和一个个人账号，
@@ -132,6 +145,8 @@ zoe 会到 agent 写入的地方去找。对 Claude Code 来说是 `~/.claude`�
 ```bash
 export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"  # Claude config dirs
 export ZOE_CODEX_HOMES="$HOME/.codex-work"                           # Codex homes
+export ZOE_PI_SESSION_DIRS="$HOME/pi-work/sessions"                  # pi session dirs
+export ZOE_OMP_SESSION_DIRS="$HOME/omp-work/sessions"                # omp session dirs
 ```
 
 文件夹之间用 `:` 分隔（Windows 上用 `;`），和 `PATH` 一样。如果一个 id
@@ -252,9 +267,9 @@ zoetrope 把会话记录当作**只追加的事件日志**。它跟踪这些文�
 
 ## 关于会话记录格式
 
-zoetrope 读取的会话记录格式没有公开文档，属于 Claude Code 和 Codex 的内部实现，
+zoetrope 读取的会话记录格式没有公开文档，属于写入它们的 agent 的内部实现，
 随时可能变化。zoetrope 的设计是降级而不是崩溃：不认识的记录会被跳过，缺失的字段有回退值，
-格式错误的行也不会拖垮整个会话。如果两者中任何一个的新版本让某些内容显示异常，
+格式错误的行也不会拖垮整个会话。如果其中任何一个的新版本让某些内容显示异常，
 请[提交 issue](https://github.com/furkankly/zoetrope/issues)。
 
 ## 参与贡献
