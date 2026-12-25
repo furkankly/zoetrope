@@ -82,11 +82,19 @@ running when you installed it has to be started again before Herdr can name it.
 | <kbd>j</kbd> / <kbd>k</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | scroll the detail panel |
 | <kbd>i</kbd> | session info overlay |
 | <kbd>?</kbd> | help overlay |
+| <kbd>L</kbd> | next language (English, 简体中文) |
 | <kbd>esc</kbd> | close an overlay / clear the selection |
 | <kbd>q</kbd> / <kbd>ctrl-c</kbd> | quit (native) |
 
 <kbd>j</kbd> / <kbd>k</kbd> scroll the detail panel when an agent is selected, and
 pan the graph otherwise.
+
+### Language
+
+The interface speaks English and Simplified Chinese. The native app starts in your
+system's language, the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set;
+`ZOE_LANG=zh` (or `en`) picks one for zoe alone. In either app, <kbd>L</kbd>
+switches while it runs. The commands and `zoe inspect` stay in English.
 
 ### With a mouse
 

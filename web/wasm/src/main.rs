@@ -405,6 +405,8 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
             app.show_help = !app.show_help;
             return;
         }
+        // The next language. Shift-l only: plain `l` pans.
+        RKeyCode::Char('L') => return app.set_locale(app.locale.next()),
 
         // Detail-panel scroll when an agent is selected; else fall through so
         // h/j/k/l pan the graph.

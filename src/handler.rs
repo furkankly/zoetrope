@@ -156,6 +156,12 @@ fn handle_key(key: &KeyEvent, app: &mut App) -> bool {
             return false;
         }
 
+        // The next language. Shift-l only: plain `l` pans.
+        KeyCode::Char('L') => {
+            app.set_locale(app.locale.next());
+            return false;
+        }
+
         // Close the help overlay, else the detail panel (clear selection).
         // Without this there is no way out of the panel: pane-clicks
         // deliberately don't deselect (drag-friendly) and the whitelist
@@ -380,6 +386,7 @@ mod tests {
                     last_tool: None,
                     output_tokens: 0,
                     interactive: false,
+                    locale: Default::default(),
                 },
             )
         };
@@ -433,6 +440,7 @@ mod tests {
                 last_tool: None,
                 output_tokens: 0,
                 interactive: false,
+                locale: Default::default(),
             },
         );
         app.flow.add_node(node).unwrap();
@@ -464,6 +472,7 @@ mod tests {
                 last_tool: None,
                 output_tokens: 0,
                 interactive: false,
+                locale: Default::default(),
             },
         );
         app.flow.add_node(node).unwrap();
