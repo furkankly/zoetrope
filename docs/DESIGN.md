@@ -106,7 +106,7 @@ src/
 │   └── codex/
 │       ├── mod.rs       # the Codex provider: rollout lines → Facts through a `Stream` that learns its thread from its first line
 │       ├── wire.rs      # Codex's serde model: the envelope, `response_item`, `event_msg` and its `item_completed` items
-│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts plain or compressed (.jsonl.zst), the head read that classifies them, the primitives
+│       └── discovery.rs # the ~/.codex/sessions/YYYY/MM/DD layout and archived_sessions/: rollouts plain or compressed (.jsonl.zst), a rewound thread's later files (`<thread>_<rollout>`), the head read that classifies them, the primitives
 ├── state/
 │   ├── mod.rs     # App: owns the Flow + SessionModel + Timeline + SessionInfo + UI state; handle_ui_event, seek, camera
 │   ├── session.rs # SessionModel: the pure domain model (agents, statuses, tool calls) folded from Facts — knows no format
@@ -187,7 +187,7 @@ pub struct AgentInfo {
     pub status: AgentStatus,             // Running | Idle | Done | Failed | Stopped
     pub(crate) terminal: bool,           // authoritative completion — pins against time-derived revival
     pub model: Option<String>,
-    pub tool_calls: Vec<ToolCallInfo>,   // {id, name, summary: Option<String>, ts, state: Pending|Ok|Err}
+    pub tool_calls: Vec<ToolCallInfo>,   // {id, name, summary: Option<String>, ts, state: Pending|Ok|Err}, in start-time order
     pub output_tokens: u64,              // summed from usage (deduped per requestId)
     pub first_ts, last_ts: Option<DateTime<Utc>>,
     // + internal indices: tool_index (tool_use_id → slot), seen_request_ids (token-dedup)

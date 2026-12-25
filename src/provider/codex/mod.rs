@@ -42,6 +42,10 @@ pub struct Stream {
     /// The cumulative output tokens last seen, so each `token_count` states
     /// only what it added.
     output_tokens: u64,
+    /// The file continues history held in another (a rewound thread's later
+    /// file, a fork), and has not yet reported a total. Its totals carry on
+    /// from the inherited history's, which that file already stated.
+    inherits: bool,
 }
 
 impl Stream {
@@ -97,6 +101,7 @@ impl Stream {
         self.root = Some(root);
         self.own_from = meta.subagent_history_start_ordinal;
         self.cwd = meta.cwd.clone();
+        self.inherits = meta.history_base.is_some();
         let owner = self.owner()?;
         let ts = meta.timestamp.or(at);
         let mut facts = Vec::new();
@@ -249,6 +254,13 @@ impl Stream {
                         // what a record adds is the total's advance, not its
                         // `last` field. A record with no total (older shapes)
                         // is taken as its own delta.
+                        // The first total in a file that inherits history
+                        // carries the inherited total too: only its `last`
+                        // is this file's.
+                        if let (Some(t), true) = (total, self.inherits) {
+                            self.output_tokens = t.saturating_sub(last.unwrap_or(0));
+                            self.inherits = false;
+                        }
                         let added = match total {
                             Some(t) => {
                                 let d = t.saturating_sub(self.output_tokens);
@@ -611,14 +623,22 @@ mod tests {
         let rollouts = discovery::all_rollouts(tree);
         let root = rollouts
             .iter()
-            .find(|p| discovery::read_meta(p).is_some_and(|m| m.is_root()))
+            .find(|p| {
+                discovery::session_file(p)
+                    .is_some_and(|f| f.role == crate::provider::FileRole::Root)
+            })
             .unwrap_or_else(|| panic!("{name}: no root rollout"))
             .clone();
+        // The session as zoe opens it, so the harness reads the files the
+        // core assembles, by the roles the provider gives them.
+        let session = crate::provider::open(&crate::provider::Target::Path(root), None)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let paths: Vec<std::path::PathBuf> = session.every_file().map(|f| f.path.clone()).collect();
         let streams = move || -> Vec<Vec<Statement>> {
-            discovery::session_rollouts(&root)
-                .into_iter()
-                .map(|(path, _)| {
-                    let text = crate::provider::text::read_to_string(&path).unwrap();
+            paths
+                .iter()
+                .map(|path| {
+                    let text = crate::provider::text::read_to_string(path).unwrap();
                     let mut stream = Stream::new();
                     text.lines().filter_map(|l| stream.push(l)).collect()
                 })
@@ -657,6 +677,49 @@ mod tests {
         ));
         assert_eq!(st.facts[0].agent.as_deref(), Some("main"));
         assert_eq!(st.facts.iter().filter(|f| f.is_session_meta()).count(), 3);
+    }
+
+    /// A rewound thread's later file reports totals that carry on from the
+    /// history it kept, which the earlier file already stated: its first
+    /// total adds only its own `last`. Counts from a real 0.180.0 rewind.
+    #[test]
+    fn an_inheriting_file_counts_only_its_own_tokens() {
+        let count = |total: u64, last: u64| {
+            format!(
+                r#"{{"timestamp":"2026-12-25T16:16:00Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"output_tokens":{total}}},"last_token_usage":{{"output_tokens":{last}}}}}}}}}"#
+            )
+        };
+        let added = |s: &mut Stream, line: String| -> u64 {
+            s.push(&line)
+                .map(|st| {
+                    st.facts
+                        .iter()
+                        .map(|f| match f.kind {
+                            FactKind::Tokens { output, .. } => output,
+                            _ => 0,
+                        })
+                        .sum()
+                })
+                .unwrap_or(0)
+        };
+        let mut s = Stream::new();
+        s.push(r#"{"timestamp":"2026-12-25T16:15:57Z","ordinal":23,"type":"session_meta","payload":{"id":"t","session_id":"t","thread_source":"user","history_base":{"thread_id":"t","end_ordinal_exclusive":23,"end_byte_offset":97448}}}"#).unwrap();
+        assert_eq!(
+            added(&mut s, count(73, 30)),
+            30,
+            "the kept history's 43 is not this file's"
+        );
+        assert_eq!(added(&mut s, count(86, 13)), 13);
+        assert_eq!(
+            added(&mut s, count(86, 13)),
+            0,
+            "a re-emitted total adds nothing"
+        );
+        // A file that inherits nothing counts its first total whole.
+        let mut s = Stream::new();
+        s.push(r#"{"timestamp":"2026-12-25T16:15:48Z","ordinal":0,"type":"session_meta","payload":{"id":"t","session_id":"t","thread_source":"user"}}"#).unwrap();
+        assert_eq!(added(&mut s, count(30, 30)), 30);
+        assert_eq!(added(&mut s, count(43, 13)), 13);
     }
 
     #[test]

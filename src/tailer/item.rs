@@ -206,6 +206,8 @@ pub struct Bundle {
     session: String,
     streams: HashMap<String, Stream>,
     seen: std::collections::HashSet<String>,
+    /// Tailed files that continue the root's own transcript.
+    continued: std::collections::HashSet<String>,
 }
 
 impl Bundle {
@@ -236,6 +238,7 @@ impl Bundle {
             session: root.session.clone(),
             streams: HashMap::new(),
             seen: std::collections::HashSet::new(),
+            continued: std::collections::HashSet::new(),
         };
         let mut items: Vec<ReplayItem> = Vec::new();
         // Root first, then the rest in the order given.
@@ -282,6 +285,9 @@ impl Bundle {
             ReadMode::Tail => {
                 let mut stream = self.provider.stream_for(file);
                 let out: Vec<Statement> = text.lines().filter_map(|l| stream.push(l)).collect();
+                if file.role == FileRole::Continuation {
+                    self.continued.insert(key.clone());
+                }
                 self.streams.insert(key, stream);
                 out
             }
@@ -309,9 +315,10 @@ impl Bundle {
         &self.session
     }
 
-    /// Tailed files being followed.
+    /// Transcripts being followed: the root, counted once with any files
+    /// that continue it, and each agent's.
     pub fn file_count(&self) -> usize {
-        self.streams.len()
+        self.streams.len() - self.continued.len()
     }
 
     /// Whole-read files whose statement has been made. A file handed over
@@ -563,5 +570,57 @@ mod tests {
                 .append(&[("rollout-2026-08-26T16-00-00-z.jsonl", stranger)])
                 .is_empty()
         );
+    }
+
+    /// The browser's bundle reads a rewound thread like the native feeders:
+    /// the first file names the session whichever order the files come in,
+    /// the later ones count with it, and one added later streams on.
+    #[test]
+    fn bundle_reads_a_rewound_thread_as_one_transcript() {
+        let Some(dir) = crate::provider::harness::fixture_dir("codex") else {
+            return;
+        };
+        let day = dir.join("cli-0.180.0-rewind/2026/12/25");
+        let mut owned: Vec<(String, String)> = std::fs::read_dir(&day)
+            .unwrap()
+            .flatten()
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                (name, std::fs::read_to_string(e.path()).unwrap())
+            })
+            .collect();
+        owned.sort();
+        let prompts = |items: &[ReplayItem]| {
+            items
+                .iter()
+                .filter(|i| i.any(|f| matches!(f.kind, FactKind::Prompt(_))))
+                .count()
+        };
+        // All at once, the continuations handed over first.
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .rev()
+            .map(|(n, t)| (n.as_str(), t.as_str()))
+            .collect();
+        let (bundle, items, _info) = Bundle::load(&files).unwrap();
+        assert_eq!(bundle.session(), "01a2ae0b-2e51-78d1-8d11-187bd057b8ca");
+        assert_eq!(bundle.file_count(), 1, "one transcript, in three files");
+        assert_eq!(prompts(&items), 6);
+        // The root alone, then a rewind's file appended.
+        let (root, cont) = (&owned[0], &owned[1]);
+        let (mut bundle, items, _info) =
+            Bundle::load(&[(root.0.as_str(), root.1.as_str())]).unwrap();
+        assert_eq!(prompts(&items), 3);
+        let added = bundle.append(&[(cont.0.as_str(), cont.1.as_str())]);
+        let said = added
+            .iter()
+            .filter(|s| {
+                s.facts
+                    .iter()
+                    .any(|f| matches!(f.kind, FactKind::Prompt(_)))
+            })
+            .count();
+        assert_eq!(said, 2);
+        assert_eq!(bundle.file_count(), 1);
     }
 }

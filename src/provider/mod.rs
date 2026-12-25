@@ -168,8 +168,13 @@ pub struct SessionFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileRole {
-    /// The session's own transcript.
+    /// The session's own transcript: the file that names the session, and
+    /// where finding the rest of it starts.
     Root,
+    /// More of the root's own transcript, in a file of its own. Codex writes
+    /// one each time a thread is rewound to an earlier prompt, and never
+    /// writes the earlier file again. Read like the root, as the same agent.
+    Continuation,
     /// A spawned agent's transcript. `parent` is the thread that spawned it,
     /// which the fact stream states again with more detail.
     Agent { parent: String },
