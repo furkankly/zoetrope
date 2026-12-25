@@ -1,0 +1,20 @@
+2026-12-25T18:47:20.437+00:00  Agent@main
+2026-12-25T18:47:20.477+00:00  Model@main
+2026-12-25T18:47:20.483+00:00  Prompt@main
+2026-12-25T18:47:22.489+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-25T18:47:22.502+00:00  ToolEnd@main
+2026-12-25T18:47:23.880+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:23.924+00:00  ToolEnd@main
+2026-12-25T18:47:25.186+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:25.242+00:00  ToolEnd@main
+2026-12-25T18:47:26.429+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:26.434+00:00  ToolEnd@main
+2026-12-25T18:47:27.901+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:27.923+00:00  ToolEnd@main
+2026-12-25T18:47:29.321+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:29.328+00:00  ToolEnd@main
+2026-12-25T18:47:30.833+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:30.852+00:00  ToolEnd@main
+2026-12-25T18:47:32.110+00:00  Model@main ToolStart@main Tokens@main
+2026-12-25T18:47:32.135+00:00  ToolEnd@main
+2026-12-25T18:47:33.276+00:00  Model@main Reasoning@main Tokens@main

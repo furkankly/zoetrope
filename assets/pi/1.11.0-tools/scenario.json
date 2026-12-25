@@ -1,0 +1,35 @@
+{
+ "agent": "pi",
+ "summary": "every built-in pi tool once, one call failing",
+ "guards": {
+  "tools": "each toolCall in an assistant message is a call, ended by the toolResult that names it",
+  "errors": "a toolResult's isError is the outcome",
+  "pending": "no call is left open once the session ends",
+  "tui shows": "summaries come from pi's own argument names: command, path, pattern"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n",
+  "src/lib.txt": "two words\n"
+ },
+ "pi_args": [
+  "--tools",
+  "read,bash,edit,write,grep,find,ls"
+ ],
+ "timeout_s": 600,
+ "prompt": "This is a verification run. Do exactly this, one tool call at a time, in this order, then stop:\n1. read notes.txt\n2. grep for the pattern two in src\n3. find files matching *.txt\n4. ls the current folder\n5. edit notes.txt, replacing three with THREE\n6. write done.txt containing ok\n7. run `wc -l notes.txt` with bash\n8. run `cat missing.txt` with bash. It fails; that is expected, do not retry it.\nThen reply with one short sentence.",
+ "expect": {
+  "subagents": 0,
+  "pending_max": 0,
+  "tools_min": 8,
+  "errors_min": 1,
+  "tui_texts": [
+   "cat missing.txt",
+   "done.txt",
+   "two in src"
+  ]
+ },
+ "captured": {
+  "agent_version": "1.11.0",
+  "on": "2026-12-25"
+ }
+}

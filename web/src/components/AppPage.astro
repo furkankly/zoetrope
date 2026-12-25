@@ -701,7 +701,7 @@ const i18nScript = `${i18nRuntime}\nwindow.zoeLang = zoeI18nPage(${json(STRINGS)
         }
         return summary;
       }
-      const PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
+      const PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', pi: 'pi' };
       function describe(summary, label) {
         const who = PROVIDER_NAME[summary.provider] ?? summary.provider;
         const n = Math.max(summary.files - 1, 0);
