@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build step: make sure a `zoe` the plugin can drive is on PATH.
+# Build step: make sure a `zoe` the plugin can drive is on PATH, and the `jq`
+# its scripts read Herdr's JSON with.
 #
 # Runs during `herdr plugin install`, after the preview has shown this command;
 # `herdr plugin link` skips build steps. Nothing is vendored: `zoe` is a
@@ -64,6 +65,23 @@ check() {
   fi
   too_old "zoe $(version_of) at $(command -v zoe) does not take --provider, so it cannot open the session Herdr names. That arrived in $ZOE_SINCE."
 }
+
+# `jq` is checked first, so a missing one is said before cargo spends minutes
+# compiling zoe. It is reported, never installed: it is a system package, and
+# which manager owns it is the user's business. macOS ships it from 15 on.
+if ! command -v jq >/dev/null 2>&1; then
+  {
+    printf "\n  jq is not on PATH, and the plugin reads Herdr's JSON with it.\n\n"
+    printf '  Install it with:\n'
+    case "$OSTYPE" in
+      msys* | cygwin*) printf '    winget install jqlang.jq\n' ;;
+      darwin*) printf '    brew install jq\n' ;;
+      *) printf '    your package manager: apt install jq, dnf install jq, pacman -S jq, ...\n' ;;
+    esac
+    printf '\n  then run the plugin install again.\n\n'
+  } >&2
+  exit 1
+fi
 
 if command -v zoe >/dev/null 2>&1; then
   check

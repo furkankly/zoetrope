@@ -42,7 +42,7 @@ by definition here, since the pane's agent is running.
 | `herdr/open.sh` | the pane command. Resolves the session and execs `zoe` |
 | `herdr/resolve.sh` | asks `pane.get` about the focused pane, prints `<agent> <session-id>`, or exits with the reason |
 | `herdr/keys.sh` | the `setup-keys` / `remove-keys` actions |
-| `herdr/ensure-zoe.sh` | the `[[build]]` step: is a usable `zoe` on `PATH` |
+| `herdr/ensure-zoe.sh` | the `[[build]]` step: is `jq` on `PATH`, and a usable `zoe` |
 
 Two decisions in there are worth keeping.
 
