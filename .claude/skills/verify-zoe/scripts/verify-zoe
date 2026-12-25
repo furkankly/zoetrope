@@ -210,10 +210,25 @@ def session_id_of(sc, stdout):
     return None
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
 def first_meta(path):
+    """A rollout's first record's payload. Codex compresses a rollout untouched
+    for a week to `.jsonl.zst`; that one is read through the `zstd` command,
+    since the standard library before 3.14 has no zstd. Without the command
+    it reads as {} and is left alone."""
     try:
-        with open(path) as f:
-            return json.loads(f.readline()).get("payload") or {}
+        with open(path, "rb") as f:
+            if f.read(4) == ZSTD_MAGIC:
+                if not shutil.which("zstd"):
+                    return {}
+                out = subprocess.run(["zstd", "-dc", path], capture_output=True).stdout
+                first = out.split(b"\n", 1)[0]
+            else:
+                f.seek(0)
+                first = f.readline()
+        return json.loads(first).get("payload") or {}
     except (OSError, ValueError):
         return {}
 
@@ -869,6 +884,10 @@ def cmd_cleanup(args):
     for sock in (f"{SCRATCH_MARK}{run_id}", f"{SCRATCH_MARK}{run_id}-tui"):
         subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
     rollouts = glob.glob(os.path.join(CODEX_SESSIONS, "**", "rollout-*.jsonl"), recursive=True)
+    compressed = glob.glob(os.path.join(CODEX_SESSIONS, "**", "rollout-*.jsonl.zst"), recursive=True)
+    if compressed and not shutil.which("zstd"):
+        print(f"{len(compressed)} compressed rollout(s) not checked: install zstd to clean them up too")
+    rollouts += compressed
     claude_tmp = os.path.join("/tmp", f"claude-{os.getuid()}")
     for mpath in sorted(glob.glob(os.path.join(run_dir, "*", "manifest.json"))):
         scenario = os.path.basename(os.path.dirname(mpath))
