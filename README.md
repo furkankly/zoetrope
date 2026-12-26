@@ -43,13 +43,14 @@ Built on [ratatui](https://ratatui.rs) and [rataflow](https://github.com/furkank
 | Agent | Sessions live in | Replay | Follow live | Browser |
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://claude.com/claude-code) | `~/.claude/projects/` | ✓ | ✓ | ✓ sessions and subagents |
-| [Codex](https://openai.com/codex/) CLI and desktop app | `~/.codex/sessions/` | ✓ | ✓ | ✓ sessions and subagents |
+| [Codex](https://openai.com/codex/) CLI and desktop app | `~/.codex/sessions/`, and `archived_sessions/` for archived threads | ✓ | ✓ | ✓ sessions and subagents |
 | [pi](https://github.com/earendil-works/pi) | `~/.pi/agent/sessions/` | ✓ | ✓ | ✓ sessions and subagents |
 | [omp](https://omp.sh) | `~/.omp/agent/sessions/`, and `archive/sessions/` for what `omp gc` archived | ✓ | ✓ | ✓ sessions and subagents |
 
 zoetrope reads a session from any of its files and tells the formats apart by
-content, so `zoe <file>` works for any of them, and `zoe <id>` finds a session by
-id across all of them.
+content, so `zoe <file>` works for any of them, compressed ones included (a Codex
+`.jsonl.zst` rollout, an omp `.jsonl.gz` archive), and `zoe <id>` finds a session
+by id across all of them.
 
 pi has no subagents of its own; extensions add them. zoetrope reads the ones from
 [pi-subagents](https://www.npmjs.com/package/pi-subagents),
@@ -122,7 +123,7 @@ zoe <file.jsonl>             # replay a recording from the start (any file of a 
 zoe <id>                     # replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    # open a recording at its live edge
 zoe <file.jsonl> --speed N   # playback speed (default 8.0)
-zoe --provider codex ...     # force the format instead of detecting it from the file
+zoe --provider codex ...     # one agent only: skip detection for a file, search only it for an id or dir
 zoe inspect <file|id>        # print the session tree and exit (no TUI)
 ```
 
@@ -188,7 +189,9 @@ session from disk, or drop a transcript on the page. It stays local there too.
 **Inspection**
 - Click any agent for its provenance: the prompt that spawned it, the reasoning
   around it, its model, and every tool call it made with timings
-- Session info overlay: mode, permissions, queued ops, file edits, last prompt
+- Session info overlay: what the agent records about the session (Claude Code: mode,
+  permissions, queued ops, file edits, last prompt; Codex: app, version, cwd; pi and
+  omp: cwd, thinking level, compactions, errored and aborted turns)
 - `zoe inspect` prints the whole tree headlessly, so it runs anywhere without a TTY
 
 **Reading your sessions**

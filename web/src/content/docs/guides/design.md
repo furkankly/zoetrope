@@ -6,7 +6,7 @@ description: "How zoetrope stays correct: an event-sourced projection, two clock
 zoetrope has one hard job, and most of its design follows from it:
 
 > Reconstruct a faithful, navigable, live-or-replayed view of a coding agent's
-> session (Claude Code, Codex) from a transcript that is **undocumented,
+> session (Claude Code, Codex, pi, omp) from a transcript that is **undocumented,
 > append-only, only partly timestamped, and split across files**, and in which
 > **you often can't tell when something finished.**
 
@@ -25,9 +25,10 @@ same projection. Three things depend on that:
 - **Multi-file merge.** The main transcript, the subagent files, and the workflow
   journals are separate append-only logs that interleave by timestamp. A subagent's
   result can be folded before its spawn.
-- **Time-travel.** Seeking into the past rebuilds the projection from a prefix of
-  the log (`events[0..cursor]`), so it has to land on exactly the state that playing
-  there would have produced. This is time-travel debugging for a session.
+- **Time-travel.** Seeking into the past re-folds a prefix of the log
+  (`events[0..cursor]`), starting from the nearest snapshot before the cursor rather
+  than from the first event, and only takes off the canvas the agents that prefix
+  lacks. It has to land on exactly the state that playing there would have produced. This is time-travel debugging for a session.
 - **Live and replay.** The same events arrive pre-sorted (replay) or in arrival
   order (live). Both have to converge on one projection.
 
@@ -98,7 +99,7 @@ and survives every format.
 
 The same rule holds one level up, for finding files: a provider states what a
 file is, and the core decides what a session is. That is why `zoe <file>` opens
-any file of a session from either agent, and tells the formats apart by content
+any file of a session from any of the agents, and tells the formats apart by content
 rather than by name.
 
 ## Time-travel over one timeline

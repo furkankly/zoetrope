@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:03762c03e3ab -->
+<!-- translated from README.md sha256:5bb80ad48297 -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -44,12 +44,12 @@ Claude Code、Codex 和 pi 会为每个会话写一份记录（transcript）。z
 | Agent | 会话位置 | 回放 | 实时跟随 | 浏览器 |
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://claude.com/claude-code) | `~/.claude/projects/` | ✓ | ✓ | ✓ 会话和子 agent |
-| [Codex](https://openai.com/codex/) CLI 和桌面应用 | `~/.codex/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
+| [Codex](https://openai.com/codex/) CLI 和桌面应用 | `~/.codex/sessions/`，以及归档会话所在的 `archived_sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
 | [pi](https://github.com/earendil-works/pi) | `~/.pi/agent/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
 | [omp](https://omp.sh) | `~/.omp/agent/sessions/`，以及 `omp gc` 归档后的 `archive/sessions/` | ✓ | ✓ | ✓ 会话和子 agent |
 
 zoetrope 可以从会话的任意一个文件读入整个会话，并按内容区分格式，
-所以 `zoe <file>` 对这些格式都适用，`zoe <id>` 也能在所有格式中按 id 找到会话。
+所以 `zoe <file>` 对这些格式都适用，压缩文件也可以（Codex 的 `.jsonl.zst` rollout、omp 的 `.jsonl.gz` 归档），`zoe <id>` 也能在所有格式中按 id 找到会话。
 
 pi 本身没有子 agent，由扩展提供。zoetrope 完整读取
 [pi-subagents](https://www.npmjs.com/package/pi-subagents)、
@@ -120,7 +120,7 @@ zoe <file.jsonl>             # replay a recording from the start (any file of a 
 zoe <id>                     # replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    # open a recording at its live edge
 zoe <file.jsonl> --speed N   # playback speed (default 8.0)
-zoe --provider codex ...     # force the format instead of detecting it from the file
+zoe --provider codex ...     # one agent only: skip detection for a file, search only it for an id or dir
 zoe inspect <file|id>        # print the session tree and exit (no TUI)
 ```
 
@@ -179,7 +179,7 @@ zoe 支持英文和简体中文。启动时使用系统语言，`ZOE_LANG=zh`（
 
 **查看细节**
 - 点击任意 agent 查看它的来历：启动它的提示词、前后的推理、它的模型，以及它做过的每次工具调用和耗时
-- 会话信息浮层：模式、权限、排队的操作、文件编辑、最近的提示词
+- 会话信息浮层：agent 为会话记下的信息（Claude Code：模式、权限、排队的操作、文件编辑、最近的提示词；Codex：应用、版本、工作目录；pi 和 omp：工作目录、思考级别、压缩次数、出错和中止的轮次）
 - `zoe inspect` 无界面地打印整棵树，所以不需要 TTY 也能在任何地方运行
 
 **读取你的会话**

@@ -1,6 +1,6 @@
 ---
 title: Usage & keys
-description: How to launch zoetrope at a live Claude Code or Codex session or a saved transcript, and the full key map for scrubbing, camera, and overlays.
+description: How to launch zoetrope at a live Claude Code, Codex or pi session or a saved transcript, and the full key map for scrubbing, camera, and overlays.
 ---
 
 The launch only picks the **defaults**: *what* to open and *where the playhead
@@ -55,7 +55,8 @@ The [browser app](/app/) boots into a bundled demo. To watch your own session:
   dropped, and nothing in a transcript points at the session's other files, so
   drag a Claude Code `<uuid>.jsonl` **and** its `<uuid>/` folder together to get
   subagents and workflows, a Codex root `rollout-*.jsonl` together with its
-  subagents' rollouts, or a pi or omp session's `<time>_<id>.jsonl` together with
+  subagents' rollouts (and, for a thread you rewound, the later rollouts named
+  `…_<id>.jsonl` that it goes on in, or you see nothing after the rewind), or a pi or omp session's `<time>_<id>.jsonl` together with
   the folder named after it. Drop the root alone and you get the main agent only;
   zoetrope will say so rather than pretending the session had no subagents.
 
