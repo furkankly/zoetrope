@@ -34,10 +34,12 @@ const headings = (md: string) => withoutFences(md).match(/^#{1,6} .*$/gm) ?? [];
 /**
  * A link as the English writes it: a translation points at the same page in
  * its own language (`/zh-cn/app/` for `/app`, the Chinese site for the site),
- * and a heading's anchor is in its own words, checked on its own below.
+ * and a heading's anchor on the site is in its own words, checked on its own
+ * below.
  */
 function normal(url: string): string {
-  let u = url.replace(/^https:\/\/zoetrope\.furkankly\.dev\/zh-cn(?=\/|$)/, 'https://zoetrope.furkankly.dev');
+  let u = url.replace(/^https:\/\/zoetrope\.furkankly\.dev\/zh-cn(?=\/|$|#)/, 'https://zoetrope.furkankly.dev');
+  if (u.startsWith('https://zoetrope.furkankly.dev')) u = u.replace(/#.*$/, '');
   if (u.startsWith('/')) u = u.replace(/^\/zh-cn(?=\/|$|#)/, '').replace(/#.*$/, '') || '/';
   return u.length > 1 ? u.replace(/\/$/, '') : u;
 }
