@@ -7,7 +7,7 @@ it over. The user-facing half is [`herdr-plugin/README.md`](../herdr-plugin/READ
 this is the rest.
 
 It lives in `herdr-plugin/`, ships by git clone rather than with the crate, and
-is a manifest, five bash scripts, and the launcher that starts them on every
+is a manifest, five bash scripts, and the two batch launchers that start them on every
 platform (§6 has why there is one). Herdr plugin panes run an ordinary argv
 command in a real TTY, so `zoe` itself is the plugin UI. Nothing is embedded in
 Herdr's render loop, and nothing about the graph is written twice.
@@ -18,15 +18,17 @@ Herdr's render loop, and nothing about the graph is written twice.
 
 [DISCOVERY.md](DISCOVERY.md) fixed the input side: a provider states what a file
 is, the core decides what a session is, and a feeder reaches it through `open`.
-The plugin is the case `Target::Id` was written for. The id is known, the file
-is not, and finding the file is the core's job across every provider's roots.
+For Claude Code and Codex panes the plugin is the case `Target::Id` was written
+for. The id is known, the file is not, and finding the file is the core's job
+across every provider's roots. pi and omp panes usually report the file itself,
+a `Target::Path`, and the same command takes it.
 
 That is the whole reason the bridge stays small. It never reads a transcript,
 never learns a layout, and never guesses a project from a working directory. It
-resolves one pair, `(agent, session id)`, and spends it on one command:
+resolves one pair, `(agent, id or path)`, and spends it on one command:
 
 ```
-zoe --provider <agent> --follow <id>
+zoe --provider <agent> --follow <id|path>
 ```
 
 `--provider` narrows the lookup to the agent Herdr named. `--follow` is right
@@ -39,8 +41,8 @@ by definition here, since the pane's agent is running.
 | `herdr/bash.cmd` | the command of every action. `bash <script>` on macOS and Linux, `git-bash.cmd` on Windows (§6) |
 | `herdr/git-bash.cmd` | Windows only: finds Git for Windows' bash and runs a script with it. The Windows pane and build step name it directly |
 | `herdr/pane.sh` | all three actions (`open`, `open-split`, `open-tab`), differing only in the placement they pass. Opens the graph pane, or closes it when the graph is the focused pane, which is what makes the key a toggle |
-| `herdr/open.sh` | the pane command. Resolves the session and execs `zoe` |
-| `herdr/resolve.sh` | asks `pane.get` about the focused pane, prints `<agent> <session-id>`, or exits with the reason |
+| `herdr/open.sh` | the pane command. Resolves the session, checks a pi or omp pane against `zoe --help` (§5), and runs `zoe`, holding any failure on screen |
+| `herdr/resolve.sh` | asks `pane.get` about the focused pane, prints `<agent> <id-or-path>`, or exits with the reason |
 | `herdr/keys.sh` | the `setup-keys` / `remove-keys` actions |
 | `herdr/ensure-zoe.sh` | the `[[build]]` step: is `jq` on `PATH`, and a usable `zoe` |
 

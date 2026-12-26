@@ -1,9 +1,9 @@
 ---
 title: 用法与按键
-description: 如何让 zoetrope 打开一个实时的 Claude Code 或 Codex 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
+description: 如何让 zoetrope 打开一个实时的 Claude Code、Codex 或 pi 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:6ebe8dbb5bb2 -->
+<!-- translated from guides/usage.md sha256:2d91762f37f0 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -48,7 +48,7 @@ zoetrope 就能找到这些 agent；对于 pi-subagents、`@tintinweb/pi-subagen
   实时跟随需要 Chrome 或 Edge（或原生 TUI）。
 - **拖放**一份会话记录（任何浏览器）。拖放只带来你拖进去的东西，而会话记录中没有任何内容指向会话的其他文件，
   所以要把 Claude Code 的 `<uuid>.jsonl` **和**它的 `<uuid>/` 文件夹一起拖进来，才能得到子 agent 和工作流；
-  把 Codex 的根 `rollout-*.jsonl` 和它的子 agent 的 rollout 一起拖进来；
+  把 Codex 的根 `rollout-*.jsonl` 和它的子 agent 的 rollout 一起拖进来（如果这个线程被回退过，还要带上它接着写入的、名为 `…_<id>.jsonl` 的后续 rollout，否则回退之后的内容都看不到）；
   或者把 pi 或 omp 会话的 `<time>_<id>.jsonl` 和以它命名的文件夹一起拖进来。
   只拖入根文件，你只会得到主 agent；zoetrope 会明确说出来，而不是假装这个会话没有子 agent。
 

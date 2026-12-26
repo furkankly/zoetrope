@@ -87,6 +87,9 @@ as H.264 are **1.7 MB**, which is most of the page's weight for no visible loss:
 | `zoetrope-demo` | 1.4 MB | 580 KB |
 | `zoetrope-follow` | 2.6 MB | 676 KB |
 | `zoetrope-tour` | 1.4 MB | 440 KB |
+| `zoetrope-codex` | 2.5 MB | 750 KB |
+
+The Codex recording came later and follows the same rule.
 
 The GIFs stay because the README needs them. GitHub strips `<video>` from
 markdown; the auto-embedded player some projects use (a bare
@@ -124,7 +127,7 @@ content into ~15s, then the keystrokes demonstrate:
 | `g` | snap back to the live edge |
 
 Current output: 1728×944, 24 fps — demo ~1.4 MB / 30s, follow ~2.6 MB / 18s,
-tour ~1.4 MB / 11s.
+tour ~1.4 MB / 11s, codex ~2.5 MB / 29s.
 
 ## VHS gotchas
 
@@ -141,8 +144,8 @@ Two that cost real time, both worth remembering:
 
 `assets/zoetrope-tour.gif` (tape: [`assets/tour.tape`](../assets/tour.tape))
 shows the app being *driven*: panning, wheel-zoom, opening an agent's panel, and
-dragging the scrubber to time-travel. It is embedded in the Usage guide next to
-the key table.
+dragging the scrubber to time-travel. It plays on the landing page, and the
+Usage guide links to it from the key table.
 
 ### The autopilot
 
@@ -234,7 +237,8 @@ the fixture matches reality rather than inventing nicer labels.
 
 ## The other fixtures are real captures
 
-Everything else under `assets/claude/` and `assets/codex/` is a real session,
+Everything else under `assets/claude/`, `assets/codex/`, `assets/pi/` and
+`assets/omp/` is a real session,
 as the agent wrote it, one directory each, laid out like the agent's own store
 so discovery finds it the way it finds a live one. Real, not synthetic, on
 purpose: the formats are undocumented and shift between versions, and the
@@ -243,11 +247,12 @@ captures are the evidence for the claims the providers make.
 They enter one way: the `verify-zoe` skill (`.claude/skills/verify-zoe/`)
 records a session from a fixed scenario, checks it, and `verify-zoe promote`
 freezes it. Promotion copies only the files zoe reads, anonymizes by text
-replacement, cuts the setup both agents copy into every session (installed
+replacement, cuts the setup the agents copy into every session (installed
 skills, plugins, MCP servers, connectors) from records zoe never reads,
 refuses if any identifier it knows to look for is left, and writes the
 golden files. Read a new fixture's text before committing it all the same. Each fixture is
-named for the agent version and scenario (`2.1.352-agents`, `cli-0.180.0-mcp`)
+named for the agent version and scenario (`2.1.352-agents`, `cli-0.180.0-mcp`,
+`1.11.0-tools`, `19.8.14-agents`)
 and describes itself in its own `scenario.json`: what the agent was asked to
 do and what zoe must show. A fixture is never updated; a format change gets a
 new one, and an old one is deleted once nobody can still have sessions in that
@@ -259,8 +264,8 @@ captured by hand: `cli-0.153.4` (the demo-grade one, recorded by `codex.tape`),
 time-derived liveness; kept as evidence for that fallback) and
 `desktop-0.150.0` (Codex Desktop).
 
-`captures_conform`, in `src/provider/claude/mod.rs` and
-`src/provider/codex/mod.rs`, runs every capture directory through the same
+`captures_conform`, in `src/provider/claude/mod.rs`,
+`src/provider/codex/mod.rs` and `src/provider/pi/mod.rs` (pi and omp), runs every capture directory through the same
 conformance check as the Claude demo, with the goldens beside each fixture
 (`<fixture>.model.txt`, `<fixture>.timeline.txt`). Adding a fixture changes no
 code.
