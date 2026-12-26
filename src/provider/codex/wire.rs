@@ -335,8 +335,11 @@ pub enum EventMsg {
     /// A turn ended. Likewise not an agent's end.
     #[serde(rename = "task_complete")]
     TaskComplete { turn_id: Option<String> },
+    /// A turn cut short. `reason` is `interrupted` when the user (or a
+    /// parent's `interrupt_agent`) stopped it, `replaced` when a new turn
+    /// took its place. Not an end either: the thread can take a new turn.
     #[serde(rename = "turn_aborted")]
-    TurnAborted,
+    TurnAborted { reason: Option<String> },
     /// Cumulative and last-call usage; `last_token_usage` is the delta.
     #[serde(rename = "token_count")]
     TokenCount { info: Option<TokenInfo> },

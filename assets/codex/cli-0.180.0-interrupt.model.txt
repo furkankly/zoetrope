@@ -1,0 +1,8 @@
+  ◌ [main] codex  (idle) — id=main
+      model: gpt-6-luna
+      tools: 2 (2✓ 0✗ 0⏳)   tokens: 123
+    ■ [subagent] sleeper  (stopped) — id=01a2afd0-30e8-7653-9728-9652fc795a94
+        Pasteur
+        model: gpt-6-luna
+        tools: 1 (0✓ 1✗ 0⏳)   tokens: 52
+        ↳ prompt: This is a verification run. Do exactly this, then stop. Do not edit any files. Spawn one subagent named sleeper and wait for it. Its task: run the shell command `sleep 90` once, then reply with the word slept. Leave the command to it: do n…

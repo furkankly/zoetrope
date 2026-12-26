@@ -1,0 +1,30 @@
+{
+ "agent": "codex",
+ "summary": "one spawned subagent interrupted mid-command on its own thread, as Esc does with the subagent in view, through the app server's turn/interrupt; its parent, never told, is interrupted too",
+ "guards": {
+  "interrupted": "a subagent whose turn ends in turn_aborted (interrupted) shows stopped, not running and not done",
+  "copied history": "the turn_aborted a spawned child carries in its copy of the parent's history says nothing about the child",
+  "pending": "the interrupted command is not left running"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "timeout_s": 600,
+ "turns": [
+  {
+   "say": "This is a verification run. Do exactly this, then stop. Do not edit any files. Spawn one subagent named sleeper and wait for it. Its task: run the shell command `sleep 90` once, then reply with the word slept. Leave the command to it: do not run it yourself, and make no other tool call. Then reply with one short sentence.",
+   "interrupt_child_when_calls": "exec"
+  }
+ ],
+ "expect": {
+  "subagents": 1,
+  "statuses_min": {
+   "stopped": 1
+  },
+  "pending_max": 0
+ },
+ "captured": {
+  "agent_version": "codex-cli 0.180.0",
+  "on": "2026-12-26"
+ }
+}
