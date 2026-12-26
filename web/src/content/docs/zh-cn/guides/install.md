@@ -1,9 +1,9 @@
 ---
 title: 安装
-description: 用 Homebrew、cargo 或预编译二进制文件安装 zoetrope 这个 Claude Code 和 Codex 会话可视化工具（也可以从源码构建），或者跳过安装，直接在浏览器里运行。
+description: 用 Homebrew、cargo 或预编译二进制文件安装 zoetrope 这个 Claude Code、Codex 和 pi 会话可视化工具（也可以从源码构建），或者跳过安装，直接在浏览器里运行。
 ---
 
-<!-- translated from guides/install.md sha256:387217ab29e8 -->
+<!-- translated from guides/install.md sha256:56d59a8ef2ab -->
 
 zoetrope 有两种运行方式：安装一个终端应用，或者使用编译成 WebAssembly、在浏览器中运行的同一个可移植核心。
 浏览器应用完全不需要安装。

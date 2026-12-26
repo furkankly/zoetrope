@@ -15,7 +15,7 @@
 import type { Copy, Plural, Table } from './table.ts';
 
 export const en = {
-  docTitle: 'zoetrope in the browser: replay Claude Code and Codex sessions',
+  docTitle: 'zoetrope in the browser: replay Claude Code, Codex and pi sessions',
   docDescription: 'Run zoetrope in your browser: replay a Claude Code or Codex session transcript as a live flow graph, fully locally.',
   loading: 'loading wasm…',
   sessions: 'Sessions',
@@ -92,7 +92,7 @@ export const en = {
 export type Key = keyof typeof en;
 
 export const zh: Copy<typeof en> = {
-  docTitle: '浏览器中的 zoetrope：回放 Claude Code 和 Codex 会话',
+  docTitle: '浏览器中的 zoetrope：回放 Claude Code、Codex 和 pi 会话',
   docDescription: '在浏览器中运行 zoetrope：把 Claude Code 或 Codex 的会话记录回放成实时流程图，全程在本地完成。',
   loading: '正在加载 wasm…',
   sessions: '会话',
