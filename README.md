@@ -51,16 +51,12 @@ zoetrope reads a session from any of its files and tells the formats apart by
 content, so `zoe <file>` works for any of them, and `zoe <id>` finds a session by
 id across all of them.
 
-pi has no subagents of its own; extensions add them. zoetrope finds the agents
-any extension spawns when it keeps their transcripts in the folder named after
-the session, and reads how each one ended from
+pi has no subagents of its own; extensions add them. zoetrope reads the ones from
 [pi-subagents](https://www.npmjs.com/package/pi-subagents),
 [@tintinweb/pi-subagents](https://www.npmjs.com/package/@tintinweb/pi-subagents)
-and [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents).
-Another extension's agents end when they go quiet. An extension that keeps no
-transcript of an agent leaves nothing to draw. omp's own `task` tool is read in
-full, nested agents included; a session from omp before 17.0.0 shows as pi and
-opens by its path.
+and [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents)
+in full, and draws other extensions' agents without how they ended
+([more](https://zoetrope.furkankly.dev/guides/usage/#subagents-in-pi)).
 
 ![zoetrope replaying a Codex CLI session as a flow graph](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -137,37 +133,32 @@ scrub, follow, pause, jump back to live.
 
 ### Sessions in other folders
 
-zoe looks where the agents write. For Claude Code that is `~/.claude`, or the
-`CLAUDE_CONFIG_DIR` it starts with, set in your shell, in `~/.claude/settings.json`
-or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. For pi it is
-`~/.pi/agent`, or `PI_CODING_AGENT_DIR`, or `PI_CODING_AGENT_SESSION_DIR`, or the
-`sessionDir` in its settings. For omp it
-is `~/.omp/agent` and its profiles, or the same two variables, or where `PI_CONFIG_DIR`
-or `XDG_DATA_HOME` moved it. Run zoe in the same
-environment as the agent and it finds the session.
+zoe looks where the agents write, through the same variables and settings they
+read, so run it in the same environment as the agent and it finds the session.
+
+| Agent | Where zoe looks | More folders |
+| --- | --- | --- |
+| Claude Code | `~/.claude`, or `CLAUDE_CONFIG_DIR`, set in your shell, in `~/.claude/settings.json` or in managed settings | `ZOE_CLAUDE_DIRS`, config folders |
+| Codex | `~/.codex`, or `CODEX_HOME` | `ZOE_CODEX_HOMES`, Codex homes |
+| pi | `~/.pi/agent`, or `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` in its settings | `ZOE_PI_SESSION_DIRS`, session folders |
+| omp | `~/.omp/agent` and its profiles, or the same two variables, or where `PI_CONFIG_DIR` or `XDG_DATA_HOME` moved it | `ZOE_OMP_SESSION_DIRS`, session folders |
 
 If your sessions live in more than one place, say a work account and a personal
-one, list the extra folders and zoe searches them too:
+one, list the extra folders and zoe searches them too. Separate them with `:`
+(`;` on Windows), as in `PATH`:
 
 ```bash
-export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"  # Claude config dirs
-export ZOE_CODEX_HOMES="$HOME/.codex-work"                           # Codex homes
-export ZOE_PI_SESSION_DIRS="$HOME/pi-work/sessions"                  # pi session dirs
-export ZOE_OMP_SESSION_DIRS="$HOME/omp-work/sessions"                # omp session dirs
+export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"
 ```
 
-Separate the folders with `:` (`;` on Windows), as in `PATH`. If an id matches
-sessions in two folders, zoe lists both paths so you can open the one you want
-with `zoe <file>`. `zoe inspect` prints the file it read.
+If an id matches sessions in two folders, zoe lists both paths so you can open the
+one you want with `zoe <file>`. `zoe inspect` prints the file it read.
 
-### Language
+### Localization
 
-zoe speaks English and Simplified Chinese, and starts in your system's language: the
-first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set. `ZOE_LANG=zh` (or `en`)
-picks one for zoe alone, and `L` switches while it runs. The browser app and the site
-have a page per language, [`/app`](https://zoetrope.furkankly.dev/app) in English and
-[`/zh-cn/app`](https://zoetrope.furkankly.dev/zh-cn/app/) in Chinese, and `L` switches
-there too. The commands and `zoe inspect` stay in English. This README has a
+zoe speaks English and Simplified Chinese. It starts in your system's language,
+`ZOE_LANG=zh` (or `en`) picks one for zoe alone, and `L` switches while it runs, in
+the browser app too. This README has a
 [Chinese translation](https://github.com/furkankly/zoetrope/blob/main/README.zh-CN.md).
 
 The same engine also runs [in the browser](https://zoetrope.furkankly.dev/app),

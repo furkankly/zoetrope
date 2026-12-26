@@ -24,6 +24,17 @@ A **file** target bulk-loads then tails it; a **directory** (or none → the cur
 project) discovers the latest session and follows it live. `--follow` only changes
 where the playhead starts (the live edge instead of the beginning).
 
+### Subagents in pi
+
+pi has no subagents of its own; extensions add them. zoetrope finds the agents any
+extension spawns when it keeps their transcripts in the folder named after the
+session, and reads how each one ended from pi-subagents, `@tintinweb/pi-subagents`
+and `@gotgenes/pi-subagents`. Another extension's agents show as running while
+they work and as done once they have been quiet for two minutes, since nothing
+zoetrope reads records their end. An extension that keeps no transcript of an
+agent leaves nothing to draw. omp's own `task` tool is read in full, nested agents
+included. A session from omp before 17.0.0 shows as pi and opens by its path.
+
 ## Launching (browser)
 
 The [browser app](/app/) boots into a bundled demo. To watch your own session:

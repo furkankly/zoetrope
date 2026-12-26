@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code 或 Codex 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:d82dadbc8a12 -->
+<!-- translated from guides/usage.md sha256:6ebe8dbb5bb2 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -23,6 +23,15 @@ zoe inspect <file|id>        print the session tree and exit (no TUI)
 
 目标是**文件**时，先整体载入，再持续监视它；目标是**目录**（或者不给参数，即当前项目）时，
 找到最新的会话并实时跟随。`--follow` 只改变播放头的起点（实时末端，而不是开头）。
+
+### pi 中的子 agent
+
+pi 本身没有子 agent，由扩展提供。只要扩展把它启动的 agent 的会话记录放在以该会话命名的文件夹里，
+zoetrope 就能找到这些 agent；对于 pi-subagents、`@tintinweb/pi-subagents` 和
+`@gotgenes/pi-subagents`，它还能读出每个 agent 是如何结束的。其他扩展的 agent
+在工作时显示为运行中，安静两分钟后显示为已完成，因为 zoetrope 读到的记录里没有它们的结束。
+不保留 agent 会话记录的扩展，就没有可画的内容。omp 自带的 `task` 工具会被完整读取，
+包括嵌套的 agent。omp 17.0.0 之前的会话会显示为 pi，并通过路径打开。
 
 ## 启动（浏览器）
 

@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:c66a67fa19e7 -->
+<!-- translated from README.md sha256:627ea313ce3e -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -51,14 +51,12 @@ Claude Code 和 Codex 会为每个会话写一份记录（transcript）。zoetro
 zoetrope 可以从会话的任意一个文件读入整个会话，并按内容区分格式，
 所以 `zoe <file>` 对这些格式都适用，`zoe <id>` 也能在所有格式中按 id 找到会话。
 
-pi 本身没有子 agent，由扩展提供。只要扩展把它启动的 agent 的会话记录放在以该会话命名的文件夹里，
-zoetrope 就能找到这些 agent；对于
+pi 本身没有子 agent，由扩展提供。zoetrope 完整读取
 [pi-subagents](https://www.npmjs.com/package/pi-subagents)、
 [@tintinweb/pi-subagents](https://www.npmjs.com/package/@tintinweb/pi-subagents)
-和 [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents)，
-它还能读出每个 agent 是如何结束的。其他扩展的 agent 在安静下来后视为结束。
-不保留 agent 会话记录的扩展，就没有可画的内容。omp 自带的 `task` 工具会被完整读取，
-包括嵌套的 agent；omp 17.0.0 之前的会话会显示为 pi，并通过路径打开。
+和 [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents)
+的子 agent；其他扩展的 agent 也会画出来，但不知道它们是如何结束的
+（[详情](https://zoetrope.furkankly.dev/zh-cn/guides/usage/#pi-中的子-agent)）。
 
 ![zoetrope 把一个 Codex CLI 会话回放成流程图](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -132,34 +130,30 @@ zoe inspect <file|id>        # print the session tree and exit (no TUI)
 
 ### 其他文件夹中的会话
 
-zoe 会到 agent 写入的地方去找。对 Claude Code 来说是 `~/.claude`，或者它启动时的
-`CLAUDE_CONFIG_DIR`，可以在 shell、`~/.claude/settings.json`
-或托管设置中设置。对 Codex 来说是 `~/.codex`，或者 `CODEX_HOME`。对 pi 来说是
-`~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`，或者它的设置中的 `sessionDir`。对 omp 来说是
-`~/.omp/agent` 及其 profile，或者同样这两个变量，或者 `PI_CONFIG_DIR`、`XDG_DATA_HOME` 把它移到的地方。在与 agent
+zoe 会到 agent 写入的地方去找，读取的变量和设置也与 agent 相同，所以在与 agent
 相同的环境中运行 zoe，它就能找到会话。
 
+| Agent | zoe 查找的位置 | 更多文件夹 |
+| --- | --- | --- |
+| Claude Code | `~/.claude`，或者 `CLAUDE_CONFIG_DIR`，可以在 shell、`~/.claude/settings.json` 或托管设置中设置 | `ZOE_CLAUDE_DIRS`，配置文件夹 |
+| Codex | `~/.codex`，或者 `CODEX_HOME` | `ZOE_CODEX_HOMES`，Codex home |
+| pi | `~/.pi/agent`，或者 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`，或者它的设置中的 `sessionDir` | `ZOE_PI_SESSION_DIRS`，会话文件夹 |
+| omp | `~/.omp/agent` 及其 profile，或者同样这两个变量，或者 `PI_CONFIG_DIR`、`XDG_DATA_HOME` 把它移到的地方 | `ZOE_OMP_SESSION_DIRS`，会话文件夹 |
+
 如果你的会话分布在多个地方，比如一个工作账号和一个个人账号，
-把额外的文件夹列出来，zoe 也会搜索它们：
+把额外的文件夹列出来，zoe 也会搜索它们。文件夹之间用 `:` 分隔（Windows 上用 `;`），和 `PATH` 一样：
 
 ```bash
-export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"  # Claude config dirs
-export ZOE_CODEX_HOMES="$HOME/.codex-work"                           # Codex homes
-export ZOE_PI_SESSION_DIRS="$HOME/pi-work/sessions"                  # pi session dirs
-export ZOE_OMP_SESSION_DIRS="$HOME/omp-work/sessions"                # omp session dirs
+export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"
 ```
 
-文件夹之间用 `:` 分隔（Windows 上用 `;`），和 `PATH` 一样。如果一个 id
-在两个文件夹中都匹配到会话，zoe 会列出两个路径，你可以用 `zoe <file>` 打开想要的那个。
+如果一个 id 在两个文件夹中都匹配到会话，zoe 会列出两个路径，你可以用 `zoe <file>` 打开想要的那个。
 `zoe inspect` 会打印它读取的文件。
 
-### 语言
+### 本地化
 
-zoe 支持英文和简体中文，启动时使用系统语言：`LC_ALL`、`LC_MESSAGES` 和 `LANG`
-中第一个设置了的变量。`ZOE_LANG=zh`（或 `en`）只为 zoe 指定语言，运行时按 `L` 切换。
-浏览器应用和网站每种语言各有一个页面：英文版 [`/app`](https://zoetrope.furkankly.dev/app)，
-中文版 [`/zh-cn/app`](https://zoetrope.furkankly.dev/zh-cn/app/)，在那里同样可以按 `L` 切换。
-命令和 `zoe inspect` 保持英文。本 README 有
+zoe 支持英文和简体中文。启动时使用系统语言，`ZOE_LANG=zh`（或 `en`）只为 zoe 指定语言，
+运行时按 `L` 切换，浏览器应用里也一样。本 README 有
 [英文原版](https://github.com/furkankly/zoetrope/blob/main/README.md)。
 
 同一个引擎也能[在浏览器里运行](https://zoetrope.furkankly.dev/zh-cn/app/)，
