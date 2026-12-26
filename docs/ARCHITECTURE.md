@@ -27,7 +27,8 @@ stated them. The rule that decides what belongs on which side:
 
 So a provider never concludes. It emits `ToolEnd` only from a record that
 carries an outcome, never synthesised from silence; it emits `Ended` only when
-the format recorded the agent's end; it knows which tool names spawn agents and
+the format recorded the agent's end, and `Interrupted`, which is no end, when it
+recorded a turn cut short; it knows which tool names spawn agents and
 says so with a `Spawn` fact, but never says an agent is done because a tool
 result came back. Reasoning about *absence* — the ack-vs-completion join (§2.1),
 time-derived liveness (§4), group rollup — lives in the core once, and survives
@@ -236,7 +237,7 @@ test** for whether such a heuristic is legitimate:
 | Heuristic | Location | Derives | Verdict |
 |---|---|---|---|
 | **Group rollup** | `recompute_group_status` | Group status = all-children-terminal (`Failed` if any child failed) | ✅ **Textbook.** No group completion event exists; children's own terminal status *is* the ground truth; fully re-derived, reverts to `Running` when a late child appears. |
-| **Time-derived liveness** | `recompute_liveness` | Agent `Running`/`Idle`/`Done` from an activity window **+ pending tool_calls** | ✅ **Legit** (as of this session). Terminal acks and pending tools — the ground truth — short-circuit it; the 120s window only fills the residual gap, reversibly. This is the one that *used* to fail the litmus. |
+| **Time-derived liveness** | `recompute_liveness` | Agent `Running`/`Idle`/`Done` from an activity window **+ pending tool_calls**, and `Stopped` while an interrupted subagent stays silent | ✅ **Legit** (as of this session). Terminal acks and pending tools — the ground truth — short-circuit it; the 120s window only fills the residual gap, reversibly. This is the one that *used* to fail the litmus. |
 | **Spawn ack classification** | `resolve_spawn_status` | Whether an ack is a completion (sync) or a handle (async still running), via `last_ts > ack_ts` | ⚠️ **Mostly legit — one soft spot.** Grounded in real timestamps, but an async agent with *no own activity yet* + a spawn ack defaults to terminal `Done`. A definitive "done" from absence of evidence — the same shape as the bug we fixed, on a much rarer path. See §7. |
 | **Undated-item dating** | `Timing` enum, `date_and_sort` (tailer) | Timestamps/order for **records that carry none** (Claude's sidecars and ledgers) | ✅ **Legit.** A real gap (the data genuinely has no timestamp); dated relative to dated neighbours / a leader; guarded by an order-independence property test. |
 | **Prompt / era attribution** | `prompt_for_ts`, era derivation | Which prompt-era an agent or entry belongs to | ✅ **Legit.** A pure function of recorded timestamps, cross-source-arrival-order independent. No "belongs to prompt X" field exists. |
@@ -268,10 +269,19 @@ For each agent with a `last_ts`, "active" means **within `INTERACTIVE_IDLE_SECS`
 - **Subagent, non-terminal:** `Running` if active, else `Done` — **reversible**: a
   long gap that settled it to `Done` flips straight back to `Running` when it
   resumes (or the moment a tool goes pending).
+- **Subagent, interrupted:** a subagent whose latest turn was cut short (an
+  `Interrupted` fact: Escape, an RPC client's abort, a parent's
+  `interrupt_agent`, or its process ending mid-call) and that has done nothing
+  since is `Stopped`, at once, since the interruption is on record. It is
+  *not* `terminal`: an agent can go on after an interrupted turn (Codex calls
+  the status `interrupted` and documents it as able to take more input; a
+  `send_input` starts its next turn), so anything it does later puts it back
+  on the line above. A pending tool outranks it.
 
 A **replay** that reaches its end fires `end_of_stream` once, settling interactive
 agents to `Idle` and still-running spawned agents to `Done` (the recording is
-over; activity is provably absent). A live stream never fires it.
+over; activity is provably absent), or to `Stopped` when their last turn was
+interrupted. A live stream never fires it.
 
 ---
 

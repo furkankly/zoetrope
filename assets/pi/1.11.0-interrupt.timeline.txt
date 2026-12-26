@@ -1,0 +1,12 @@
+2026-12-26T00:25:31.277+00:00  Agent@main
+2026-12-26T00:25:32.775+00:00  Model@main
+2026-12-26T00:25:32.814+00:00  Prompt@main
+2026-12-26T00:25:34.943+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-26T00:25:35.914+00:00  Agent@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:35.915+00:00  Model@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:35.920+00:00  Label@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:37.814+00:00  Model@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session Reasoning@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session ToolStart@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session Tokens@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:37.827+00:00  ToolEnd@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:37.829+00:00  Model@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session Interrupted@865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+2026-12-26T00:25:37.836+00:00  ToolEnd@main
+2026-12-26T00:25:37.838+00:00  Model@main Interrupted@main

@@ -1,0 +1,8 @@
+  ◌ [main] claude  (idle) — id=main
+      model: claude-opus-5-5
+      tools: 1 (0✓ 1✗ 0⏳)   tokens: 193
+    ■ [subagent] general-purpose  (stopped) — id=a8173c20e77f48be5
+        Run sleep 90 command
+        model: claude-opus-5-5
+        tools: 1 (0✓ 1✗ 0⏳)   tokens: 104
+        ↳ prompt: This is a verification run. With the Agent tool, launch one agent in the foreground (not in the background): it runs the shell command `sleep 90` once with Bash, then replies with the word slept. Do none of its work yourself and make no ot…

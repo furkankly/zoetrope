@@ -1,0 +1,32 @@
+{
+ "agent": "pi",
+ "summary": "pi-subagents: a foreground child interrupted mid-command, as Escape does, through pi's RPC abort",
+ "guards": {
+  "interrupted": "a child whose run was aborted shows stopped, though nothing in the parent names the run it stopped",
+  "pending": "the aborted command is not left running"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "pi_packages": [
+  "npm:pi-subagents@0.91.0"
+ ],
+ "timeout_s": 600,
+ "turns": [
+  {
+   "say": "This is a verification run of the subagent tool. Call the subagent tool exactly once, with async: false, agent: \"delegate\", task: \"Run the shell command `sleep 90` once with bash, then reply with the word slept.\" Do none of the child's work yourself, and make no other tool call. Then reply with one short sentence.",
+   "abort_when_child_calls": "bash"
+  }
+ ],
+ "expect": {
+  "subagents": 1,
+  "statuses_min": {
+   "stopped": 1
+  },
+  "pending_max": 0
+ },
+ "captured": {
+  "agent_version": "1.11.0",
+  "on": "2026-12-26"
+ }
+}

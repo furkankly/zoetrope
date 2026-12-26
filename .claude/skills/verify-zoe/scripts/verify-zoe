@@ -253,6 +253,10 @@ def fill(text, workdir):
 
 def run_agent(sc, workdir, out_dir, env):
     if "turns" in sc:
+        if sc["agent"] in ("pi", "omp"):
+            return run_pi_turns(sc, workdir, out_dir, env)
+        if sc["agent"] == "claude":
+            return run_claude_turns(sc, workdir, out_dir, env)
         return run_turns(sc, workdir, out_dir, env)
     started = time.time()
     if sc["agent"] == "claude":
@@ -284,6 +288,39 @@ def run_agent(sc, workdir, out_dir, env):
     with open(os.path.join(out_dir, "agent.stderr"), "w") as f:
         f.write(proc.stderr)
     return proc, time.time() - started
+
+
+def codex_child_calling(parent, tool, since):
+    """The thread and running turn of a subagent of `parent` whose own part
+    (from `subagent_history_start_ordinal` on; before it is the parent's
+    history, copied in) holds a call of `tool`, or None."""
+    for path in glob.glob(os.path.join(CODEX_SESSIONS, "**", "rollout-*.jsonl"), recursive=True):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            with open(path) as f:
+                lines = [json.loads(l) for l in f if l.strip()]
+        except (OSError, ValueError):
+            continue
+        meta = lines[0].get("payload", {}) if lines else {}
+        source = meta.get("source")
+        sub = source.get("subagent") if isinstance(source, dict) else None
+        spawn = (sub.get("thread_spawn") if isinstance(sub, dict) else None) or {}
+        if spawn.get("parent_thread_id") != parent:
+            continue
+        own_from = meta.get("subagent_history_start_ordinal") or 0
+        turn, called = None, False
+        for n, line in enumerate(lines):
+            if line.get("ordinal", n) < own_from:
+                continue
+            p = line.get("payload", {})
+            if p.get("type") == "task_started":
+                turn = p.get("turn_id")
+            if p.get("type") in ("function_call", "custom_tool_call") and p.get("name") == tool:
+                called = True
+        if called and turn:
+            return meta.get("id"), turn
+    return None
 
 
 def run_turns(sc, workdir, out_dir, env):
@@ -348,6 +385,28 @@ def run_turns(sc, workdir, out_dir, env):
             raise RuntimeError(f"{method}: {reply.get('error')}")
         return reply["result"]
 
+    def poll(wait):
+        """Read what arrives within `wait` seconds; whether a turn completed."""
+        done = []
+        end = time.time() + wait
+        while True:
+            with ready:
+                while not inbox:
+                    left = min(end, deadline) - time.time()
+                    if time.time() >= deadline:
+                        raise TimeoutError
+                    if left <= 0 or not ready.wait(left):
+                        return done
+                line = inbox.pop(0)
+            if line is None:
+                raise EOFError
+            msg = json.loads(line)
+            log.append(json.dumps({"got": msg}))
+            if "method" in msg and "id" in msg:
+                send({"id": msg["id"], "error": {"code": -32601, "message": "refused by verify-zoe"}})
+            elif msg.get("method") == "turn/completed":
+                done.append(msg["params"].get("turn", {}).get("id"))
+
     head, code = [], 0
     try:
         call("initialize", {"clientInfo": {"name": "verify-zoe", "title": None, "version": "0"},
@@ -358,7 +417,24 @@ def run_turns(sc, workdir, out_dir, env):
         head.append(json.dumps({"type": "thread.started", "thread_id": thread}))
         turns = []
         for step in sc["turns"]:
-            if "say" in step:
+            if "say" in step and step.get("interrupt_child_when_calls"):
+                turn = call("turn/start", {"threadId": thread, "input": [
+                    {"type": "text", "text": step["say"], "text_elements": []}]})["turn"]["id"]
+                tool, child = step["interrupt_child_when_calls"], None
+                while child is None:
+                    if turn in poll(1.0):
+                        raise RuntimeError(f"the turn ended before a subagent called {tool}")
+                    child = codex_child_calling(thread, tool, started)
+                # Escape on the child's thread, as the TUI sends it when the
+                # child is the thread in view.
+                call("turn/interrupt", {"threadId": child[0], "turnId": child[1]})
+                # Its parent is never told and waits on: the user stops that too.
+                if turn not in poll(5.0):
+                    call("turn/interrupt", {"threadId": thread, "turnId": turn})
+                    until(lambda m: m.get("method") == "turn/completed"
+                          and m["params"].get("turn", {}).get("id") == turn)
+                turns.append(turn)
+            elif "say" in step:
                 turn = call("turn/start", {"threadId": thread, "input": [
                     {"type": "text", "text": step["say"], "text_elements": []}]})["turn"]["id"]
                 until(lambda m: m.get("method") == "turn/completed"
@@ -379,6 +455,240 @@ def run_turns(sc, workdir, out_dir, env):
             p.kill()
         err.close()
     out = "\n".join(head + log) + "\n"
+    with open(os.path.join(out_dir, "agent.stdout"), "w") as f:
+        f.write(out)
+    return subprocess.CompletedProcess(cmd, code, out, ""), time.time() - started
+
+
+def child_called(paths, tool):
+    """Whether any of these transcripts holds an assistant call of `tool`
+    (pi's `toolCall`, Claude Code's `tool_use`): the subagent that writes it
+    has started that call."""
+    for path in paths:
+        try:
+            with open(path) as f:
+                for line in f:
+                    msg = json.loads(line).get("message") or {}
+                    content = msg.get("content")
+                    if msg.get("role") == "assistant" and isinstance(content, list) and any(
+                            c.get("type") in ("toolCall", "tool_use") and c.get("name") == tool
+                            for c in content):
+                        return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def files_below(folder):
+    return [os.path.join(d, n) for d, _, names in os.walk(folder)
+            for n in names if n.endswith(".jsonl")]
+
+
+def run_pi_turns(sc, workdir, out_dir, env):
+    """Drive one pi or omp session through `--mode rpc`, the commands their own
+    clients send: `{"say": text}` prompts and waits for the run to end, and
+    with `"abort_when_child_calls": tool` it sends `abort` instead, as Escape
+    does, once a subagent's transcript in the session's folder holds a call of
+    that tool. `pi -p` cannot be interrupted short of killing it. The exchange
+    is kept as agent.stdout, after a `session` line in `--mode json`'s shape,
+    so the session is found the same way."""
+    started = time.time()
+    deadline = started + sc.get("timeout_s", 900)
+    if sc["agent"] == "omp":
+        cmd = ["omp", "--mode", "rpc", "--no-title", *sc.get("_omp_flags", []),
+               *sc.get("omp_args", [])]
+    else:
+        cmd = ["pi", "--mode", "rpc", *sc.get("pi_args", [])]
+    with open(os.path.join(out_dir, "command.json"), "w") as f:
+        json.dump({"argv": cmd, "cwd": workdir, "turns": sc["turns"]}, f, indent=1)
+    log, err = [], open(os.path.join(out_dir, "agent.stderr"), "w")
+    p = subprocess.Popen(cmd, cwd=workdir, env=env, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=err, text=True)
+    inbox = []
+    ready = threading.Condition()
+
+    def reader():
+        for line in p.stdout:
+            with ready:
+                inbox.append(line)
+                ready.notify()
+        with ready:
+            inbox.append(None)
+            ready.notify()
+
+    threading.Thread(target=reader, daemon=True).start()
+    ids = iter(range(1, 1_000_000))
+    ended = [False]  # an `agent_end` came, wherever it was read
+
+    def send(msg):
+        log.append(json.dumps({"sent": msg}))
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+
+    def next_msg(wait):
+        """The next line from pi, or None once `wait` seconds pass."""
+        with ready:
+            while not inbox:
+                left = min(wait, deadline - time.time())
+                if deadline - time.time() <= 0:
+                    raise TimeoutError
+                if left <= 0 or not ready.wait(left):
+                    return None
+            line = inbox.pop(0)
+        if line is None:
+            raise EOFError
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return {}
+        log.append(json.dumps({"got": msg}))
+        if msg.get("type") == "agent_end" and not msg.get("willRetry"):
+            ended[0] = True
+        return msg
+
+    def call(kind, **fields):
+        i = f"vz{next(ids)}"
+        send({"id": i, "type": kind, **fields})
+        while True:
+            msg = next_msg(deadline - time.time())
+            if msg and msg.get("type") == "response" and msg.get("id") == i:
+                if not msg.get("success"):
+                    raise RuntimeError(f"{kind}: {msg.get('error')}")
+                return msg.get("data")
+
+    head, code = [], 0
+    try:
+        state = call("get_state")
+        head.append(json.dumps({"type": "session", "id": state["sessionId"]}))
+        folder = state["sessionFile"][:-len(".jsonl")]
+        for step in sc["turns"]:
+            ended[0] = False
+            call("prompt", message=step["say"])
+            tool, aborted = step.get("abort_when_child_calls"), False
+            while not ended[0]:
+                next_msg(1.0)
+                if ended[0]:
+                    break
+                if tool and not aborted and child_called(files_below(folder), tool):
+                    call("abort")
+                    aborted = True
+                    # omp's task agents run as background jobs: the run may
+                    # have nothing left to end. Give it a while, not forever.
+                    settle = time.time() + 60
+                    while not ended[0] and time.time() < settle:
+                        next_msg(1.0)
+                    break
+            if tool and not aborted:
+                raise RuntimeError(f"the run ended before a subagent called {tool}")
+    except (TimeoutError, EOFError, RuntimeError, KeyError, TypeError) as e:
+        code = "timeout" if isinstance(e, TimeoutError) else 1
+        err.write(f"verify-zoe: {type(e).__name__}: {e}\n")
+    finally:
+        p.stdin.close()
+        p.terminate()
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        err.close()
+    out = "\n".join(head + log) + "\n"
+    with open(os.path.join(out_dir, "agent.stdout"), "w") as f:
+        f.write(out)
+    return subprocess.CompletedProcess(cmd, code, out, ""), time.time() - started
+
+
+def run_claude_turns(sc, workdir, out_dir, env):
+    """Drive one Claude Code session through `claude -p --input-format
+    stream-json`, the protocol the Agent SDK speaks: `{"say": text}` sends a
+    user message and waits for its `result`, and with
+    `"abort_when_child_calls": tool` it sends the SDK's `interrupt` control
+    request instead, what Escape does, once a subagent's transcript holds a
+    call of that tool. The exchange is kept as agent.stdout, its first line
+    carrying the session id as `claude -p`'s output does."""
+    started = time.time()
+    deadline = started + sc.get("timeout_s", 900)
+    cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+           "--verbose", "--allowedTools", sc.get("allowed_tools", "Bash Read")]
+    with open(os.path.join(out_dir, "command.json"), "w") as f:
+        json.dump({"argv": cmd, "cwd": workdir, "turns": sc["turns"]}, f, indent=1)
+    log, err = [], open(os.path.join(out_dir, "agent.stderr"), "w")
+    p = subprocess.Popen(cmd, cwd=workdir, env=env, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=err, text=True)
+    inbox = []
+    ready = threading.Condition()
+
+    def reader():
+        for line in p.stdout:
+            with ready:
+                inbox.append(line)
+                ready.notify()
+        with ready:
+            inbox.append(None)
+            ready.notify()
+
+    threading.Thread(target=reader, daemon=True).start()
+    state = {"sid": None, "result": False}
+
+    def send(msg):
+        log.append(json.dumps({"sent": msg}))
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+
+    def next_msg(wait):
+        with ready:
+            while not inbox:
+                if deadline - time.time() <= 0:
+                    raise TimeoutError
+                if not ready.wait(min(wait, deadline - time.time())):
+                    return None
+            line = inbox.pop(0)
+        if line is None:
+            raise EOFError
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return {}
+        log.append(json.dumps({"got": msg}))
+        state["sid"] = state["sid"] or msg.get("session_id")
+        if msg.get("type") == "result":
+            state["result"] = True
+        return msg
+
+    head, code = [], 0
+    try:
+        for n, step in enumerate(sc["turns"]):
+            state["result"] = False
+            send({"type": "user", "message": {"role": "user", "content": step["say"]}})
+            tool, aborted = step.get("abort_when_child_calls"), False
+            while not state["result"]:
+                next_msg(1.0)
+                if state["result"] or not tool or aborted or not state["sid"]:
+                    continue
+                children = glob.glob(os.path.join(CLAUDE_PROJECTS, "*", state["sid"],
+                                                  "subagents", "**", "*.jsonl"), recursive=True)
+                if child_called(children, tool):
+                    send({"type": "control_request", "request_id": f"vz-interrupt-{n}",
+                          "request": {"subtype": "interrupt"}})
+                    aborted = True
+            if tool and not aborted:
+                raise RuntimeError(f"the turn ended before a subagent called {tool}")
+    except (TimeoutError, EOFError, RuntimeError) as e:
+        code = "timeout" if isinstance(e, TimeoutError) else 1
+        err.write(f"verify-zoe: {type(e).__name__}: {e}\n")
+    finally:
+        p.stdin.close()
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        err.close()
+    if state["sid"]:
+        head.append(json.dumps({"session_id": state["sid"]}))
+    out = "\n".join(log + head) + "\n"
     with open(os.path.join(out_dir, "agent.stdout"), "w") as f:
         f.write(out)
     return subprocess.CompletedProcess(cmd, code, out, ""), time.time() - started

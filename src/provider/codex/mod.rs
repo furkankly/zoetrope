@@ -14,7 +14,9 @@
 //! as `item_completed` items with their own ids and outcomes (shell
 //! commands, patches, MCP calls), so both layers are stated; that `Script completed` at the head of an `exec` output is its
 //! verdict; that `task_started`/`task_complete` are turn boundaries, not an
-//! agent's lifetime; that `SubAgentActivity{completed}` is the one record that
+//! agent's lifetime; that a `turn_aborted` whose reason is `interrupted` is
+//! the thread's turn cut short, the only record of it: Codex never tells the
+//! parent; that `SubAgentActivity{completed}` is the one record that
 //! observes a child's end, and that some versions never write it.
 
 use chrono::{DateTime, Utc};
@@ -282,9 +284,13 @@ impl Stream {
                             out.push(by(FactKind::Model(model)));
                         }
                     }
+                    EventMsg::TurnAborted { reason } => {
+                        if reason.as_deref() == Some("interrupted") {
+                            out.push(by(FactKind::Interrupted));
+                        }
+                    }
                     EventMsg::TaskStarted { .. }
                     | EventMsg::TaskComplete { .. }
-                    | EventMsg::TurnAborted
                     | EventMsg::Other => {}
                 }
                 ensure_activity(&mut out, owner);
@@ -665,6 +671,24 @@ mod tests {
         let st = s.push(r#"{"timestamp":"2026-08-26T16:13:40.000Z","ordinal":3,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"child said"}]}}"#).unwrap();
         assert_eq!(st.facts[0].agent.as_deref(), Some("c"));
         assert!(matches!(st.facts[0].kind, FactKind::Reasoning(ref t) if t == "child said"));
+    }
+
+    /// A turn the user cut short is stated, on the thread it cut; the one a
+    /// child carries in its copy of the parent's history is not the child's.
+    #[test]
+    fn an_interrupted_turn_is_stated_only_on_its_own_thread() {
+        let mut s = Stream::new();
+        s.push(r#"{"timestamp":"2026-12-26T00:46:26.547Z","ordinal":0,"type":"session_meta","payload":{"id":"c","session_id":"a","source":{"subagent":{"thread_spawn":{"parent_thread_id":"a","agent_path":"/root/sleeper"}}},"thread_source":"subagent","subagent_history_start_ordinal":2}}"#);
+        assert!(s.push(r#"{"timestamp":"2026-12-26T00:46:26.547Z","ordinal":1,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t0","reason":"interrupted"}}"#).is_none());
+        let replaced = s.push(r#"{"timestamp":"2026-12-26T00:46:27.000Z","ordinal":2,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1","reason":"replaced"}}"#).unwrap();
+        assert!(
+            !replaced
+                .facts
+                .iter()
+                .any(|f| matches!(f.kind, FactKind::Interrupted))
+        );
+        let cut = s.push(r#"{"timestamp":"2026-12-26T00:46:28.976Z","ordinal":3,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t2","reason":"interrupted","duration_ms":2411}}"#).unwrap();
+        assert!(cut.facts.iter().any(|f| matches!(f.kind, FactKind::Interrupted) && f.agent.as_deref() == Some("c")));
     }
 
     #[test]

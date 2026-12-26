@@ -1,0 +1,6 @@
+  ◌ [main] pi  (idle) — id=main
+      model: claude-opus-4-8
+      tools: 1 (0✓ 1✗ 0⏳)   tokens: 136
+    ■ [subagent] Task: Run the shell command `sleep 90` once with bash, then reply with the word slept.  (stopped) — id=865bfb3f-f010-45e7-9fb3-452f1db3faf0/run-0/session
+        model: claude-opus-4-8
+        tools: 1 (0✓ 1✗ 0⏳)   tokens: 103

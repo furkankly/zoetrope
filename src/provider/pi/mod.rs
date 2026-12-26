@@ -12,7 +12,10 @@
 //! - a turn whose `stopReason` is `error` or `aborted` ran none of the tool
 //!   calls it lists: pi's agent loop ends the turn there, before executing
 //!   anything (`pi-agent-core` `dist/agent-loop.js`, 1.11.0), so they are not
-//!   stated as calls that never finished;
+//!   stated as calls that never finished. An `aborted` one is the agent cut
+//!   short (Escape, or an RPC client's `abort`) and is stated as `Interrupted`:
+//!   for an extension's subagent it is often the only record of its stop,
+//!   since the spawner's error result can name no run;
 //! - a `system` message is the prompt pi sends, written by the harness, not
 //!   anything the agent did;
 //! - `custom` entries, `label`s and `usage` records are what extensions and
@@ -35,7 +38,11 @@
 //!   agents settle, with how each ended. The agent's own file opens with a
 //!   `session_init` that names its kind and the call that spawned it;
 //! - omp's `session_exit` record is written when an agent's session is
-//!   disposed of, minutes after its last turn: not anything it did.
+//!   disposed of, minutes after its last turn: not anything it did, except
+//!   the calls it lists as pending when the process ended. Those were cut
+//!   off, and the agent with them: omp runs its task agents in its own
+//!   process, and Escape leaves them running, so quitting omp is how they
+//!   stop mid-call;
 //!
 //! The entries form a tree through `parentId`: a rewind or `/tree` leaves
 //! the branch it left in the file. Every entry is read, in the order it was
@@ -298,6 +305,16 @@ impl Stream {
                     let call = call.to_string();
                     self.runs(owner, Some(&call), runs, &mut out);
                 }
+                let cut = wire::calls_cut_off(custom_type.as_deref(), data);
+                if !cut.is_empty() {
+                    for call in cut {
+                        out.push(by(FactKind::ToolEnd {
+                            call: call.to_string(),
+                            outcome: Outcome::Err,
+                        }));
+                    }
+                    out.push(by(FactKind::Interrupted));
+                }
             }
             Body::Session(_) | Body::Other(_) => {}
         }
@@ -340,10 +357,14 @@ impl Stream {
                 if !said.trim().is_empty() {
                     out.push(by(FactKind::Reasoning(said)));
                 }
-                // A failed or aborted turn executed none of its calls.
+                // A failed or aborted turn executed none of its calls. An
+                // aborted one is the agent cut short, as Escape cuts it.
                 match m.stop_reason.as_deref() {
                     Some("error") => out.push(meta(FactKind::Tally("errored turns".into()))),
-                    Some("aborted") => out.push(meta(FactKind::Tally("aborted turns".into()))),
+                    Some("aborted") => {
+                        out.push(meta(FactKind::Tally("aborted turns".into())));
+                        out.push(by(FactKind::Interrupted));
+                    }
                     _ => {
                         for call in m.content.tool_calls() {
                             let Some(id) = &call.id else { continue };
@@ -916,13 +937,14 @@ mod tests {
     }
 
     /// A failed turn ran nothing: its calls are not stated, so none is left
-    /// pending forever.
+    /// pending forever. An aborted one also says the agent was cut short.
     #[test]
     fn a_failed_turn_runs_no_calls() {
         let mut s = Stream::new();
         s.push(HEADER);
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}],"model":"m","usage":{"output":0},"stopReason":"aborted"}}"#).unwrap();
-        assert_eq!(kinds(&st), ["Model", "Tally"]);
+        assert_eq!(kinds(&st), ["Model", "Tally", "Interrupted"]);
+        assert_eq!(st.facts[2].agent.as_deref(), Some("main"));
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[],"model":"m","usage":{"output":0},"stopReason":"error","errorMessage":"OAuth refresh failed"}}"#).unwrap();
         assert_eq!(kinds(&st), ["Model", "Tally"]);
     }
@@ -1014,6 +1036,13 @@ mod tests {
         );
         // Written when the session is disposed of: nothing anyone did.
         assert!(s.push(r#"{"type":"custom","customType":"session_exit","timestamp":"2026-12-25T17:40:00.000Z","data":{"reason":"dispose","kind":"normal"}}"#).is_none());
+        // Unless the process ended with a call still running: cut off, with
+        // the agent running it.
+        let exit = s.push(r#"{"type":"custom","customType":"session_exit","timestamp":"2026-12-25T17:41:00.000Z","data":{"reason":"sigterm","kind":"signal","pendingToolCalls":[{"toolName":"bash","toolCallId":"c9"}]}}"#).unwrap();
+        assert_eq!(kinds(&exit), ["ToolEnd", "Interrupted"]);
+        assert!(
+            matches!(&exit.facts[0].kind, FactKind::ToolEnd { call, outcome: Outcome::Err } if call == "c9")
+        );
     }
 
     /// A foreground task call's result lists each agent that finished, with

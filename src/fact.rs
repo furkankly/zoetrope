@@ -100,6 +100,11 @@ pub enum FactKind {
     /// The agent's end was observed in the format. Authoritative; pins the
     /// agent against time-derived revival.
     Ended(AgentStatus),
+    /// The agent's turn was cut short: aborted, as Escape aborts it. Not an
+    /// end, and it pins nothing: an agent can go on after an interrupted turn,
+    /// and its next activity says so. What it means for the agent's status is
+    /// the core's to decide.
+    Interrupted,
     /// Untimed session metadata, rendered as a labelled row. Latest wins.
     Session { label: String, value: String },
     /// Untimed session metadata that counts occurrences.
@@ -165,6 +170,7 @@ impl FactKind {
             FactKind::ToolEnd { .. } => "ToolEnd",
             FactKind::Spawn { .. } => "Spawn",
             FactKind::Ended(_) => "Ended",
+            FactKind::Interrupted => "Interrupted",
             FactKind::Session { .. } => "Session",
             FactKind::Tally(_) => "Tally",
             FactKind::Title(_) => "Title",

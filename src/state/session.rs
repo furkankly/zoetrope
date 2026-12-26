@@ -240,6 +240,10 @@ pub struct AgentInfo {
     pub output_tokens: u64,
     pub first_ts: Option<DateTime<Utc>>,
     pub last_ts: Option<DateTime<Utc>>,
+    /// When this agent's latest turn was cut short (`FactKind::Interrupted`).
+    /// The latest one, so the fold is order-independent; it counts only while
+    /// nothing the agent did is later than it (see `recompute_liveness`).
+    interrupted_ts: Option<DateTime<Utc>>,
     /// `requestId`s whose usage has already been counted. Claude Code splits one
     /// logical assistant turn across several JSONL lines that each repeat the
     /// same cumulative `usage.output_tokens`; summing per line inflates the
@@ -274,6 +278,7 @@ impl AgentInfo {
             output_tokens: 0,
             first_ts: None,
             last_ts: None,
+            interrupted_ts: None,
             seen_dedup_keys: HashSet::new(),
         }
     }
@@ -295,6 +300,12 @@ impl AgentInfo {
     /// Most recent tool call name, if any.
     pub fn last_tool(&self) -> Option<&str> {
         self.tool_calls.last().map(|t| t.name.as_str())
+    }
+
+    /// Whether this agent's latest turn was cut short and it has done
+    /// nothing since: its last activity is the interruption itself.
+    fn interrupted(&self) -> bool {
+        self.interrupted_ts.is_some() && self.interrupted_ts >= self.last_ts
     }
 
     fn touch_ts(&mut self, ts: Option<DateTime<Utc>>) {
@@ -579,6 +590,13 @@ impl SessionModel {
                 self.ended.insert(id.to_string(), *status);
                 self.resolve_spawn_status(id);
             }
+            FactKind::Interrupted => {
+                if let (Some(ts), Some(agent)) = (fact.ts, self.agents.get_mut(id))
+                    && agent.interrupted_ts.is_none_or(|t| ts > t)
+                {
+                    agent.interrupted_ts = Some(ts);
+                }
+            }
         }
         structural
     }
@@ -753,6 +771,14 @@ impl SessionModel {
     ///   async `<task-notification>`, a non-superseded ack, or a workflow journal
     ///   `result`) is terminal — only a still-`Running` subagent is refined here.
     ///
+    /// A subagent whose latest turn was cut short (`Interrupted`) and that has
+    /// done nothing since is `Stopped`, at once rather than after the window:
+    /// the interruption is on record, so this is no guess from silence. It
+    /// pins nothing, unlike a recorded end: whatever the agent does next is
+    /// later than the interruption and puts it back on the path above. Only
+    /// the activity of an agent can be compared with its interruption, so a
+    /// tool still pending outranks it.
+    ///
     /// "Active" is transcript activity within the window OR an unresolved
     /// (`Pending`) tool_call: a tool in flight is direct proof the agent is
     /// still working, so a long-running tool never settles it to `Done`/`Idle`
@@ -784,11 +810,11 @@ impl SessionModel {
                 // quiet and settles to Done/Idle mid-tool, then snaps back when
                 // the result lands. A reliably-terminal agent short-circuits
                 // below, so this can't revive a genuinely finished one.
-                let active = (reference - ts).num_seconds() <= INTERACTIVE_IDLE_SECS
-                    || agent
-                        .tool_calls
-                        .iter()
-                        .any(|c| c.state == ToolState::Pending);
+                let in_flight = agent
+                    .tool_calls
+                    .iter()
+                    .any(|c| c.state == ToolState::Pending);
+                let active = (reference - ts).num_seconds() <= INTERACTIVE_IDLE_SECS || in_flight;
                 let next = if agent.is_interactive() {
                     if active {
                         AgentStatus::Running
@@ -798,6 +824,9 @@ impl SessionModel {
                 } else if agent.terminal {
                     // A reliably-completed subagent (sync ack / journal) is terminal.
                     agent.status
+                } else if agent.interrupted() && !in_flight {
+                    // Cut short and silent since: stopped, until it acts again.
+                    AgentStatus::Stopped
                 } else if active {
                     // Async agent still producing activity — and REVERSIBLE: a
                     // long gap (e.g. a subagent running `cargo test`) that
@@ -837,8 +866,12 @@ impl SessionModel {
                     // A subagent still Running at the recording's end has
                     // finished (its async spawn-ack Done was superseded by its
                     // own later activity via `resolve_spawn_status`; now there's
-                    // no more).
-                    AgentStatus::Done
+                    // no more), unless its last turn was cut short.
+                    if agent.interrupted() {
+                        AgentStatus::Stopped
+                    } else {
+                        AgentStatus::Done
+                    }
                 } else {
                     return None;
                 };
@@ -1209,6 +1242,100 @@ mod tests {
         m.apply_update(&sub_asst("2026-06-07T13:30:05.000Z"));
         m.recompute_liveness(Some("2026-06-07T13:30:06.000Z".parse().unwrap()));
         assert_eq!(m.agent("sub").unwrap().status, AgentStatus::Running);
+    }
+
+    /// Facts for one subagent `sub`, at minute:second offsets of 13:00.
+    fn sub_fact(at: &str, kind: FactKind) -> Fact {
+        Fact {
+            agent: Some("sub".into()),
+            ts: Some(format!("2026-06-07T13:{at}.000Z").parse().unwrap()),
+            kind,
+        }
+    }
+
+    fn sub_status(m: &SessionModel) -> AgentStatus {
+        m.agent("sub").unwrap().status
+    }
+
+    #[test]
+    fn an_interrupted_subagent_is_stopped_until_it_acts_again() {
+        let at = |s: &str| Some(format!("2026-06-07T13:{s}.000Z").parse().unwrap());
+        let mut m = SessionModel::new("s".into());
+        for f in [
+            sub_fact(
+                "00:00",
+                FactKind::ToolStart {
+                    call: "b1".into(),
+                    name: "bash".into(),
+                    summary: None,
+                },
+            ),
+            sub_fact(
+                "00:02",
+                FactKind::ToolEnd {
+                    call: "b1".into(),
+                    outcome: Outcome::Err,
+                },
+            ),
+            sub_fact("00:02", FactKind::Interrupted),
+        ] {
+            m.apply_fact(&f);
+        }
+        // At once, inside the quiet window: the interruption is on record.
+        m.recompute_liveness(at("00:03"));
+        assert_eq!(sub_status(&m), AgentStatus::Stopped);
+        // Long past the window it stays stopped, not done.
+        m.recompute_liveness(at("30:00"));
+        assert_eq!(sub_status(&m), AgentStatus::Stopped);
+        // It pins nothing: the agent going on puts it back on the usual path.
+        m.apply_fact(&sub_fact("30:01", FactKind::Activity));
+        m.recompute_liveness(at("30:02"));
+        assert_eq!(sub_status(&m), AgentStatus::Running);
+        m.recompute_liveness(at("59:00"));
+        assert_eq!(sub_status(&m), AgentStatus::Done);
+    }
+
+    #[test]
+    fn an_interruption_reads_the_same_in_any_order() {
+        let facts = [
+            sub_fact("00:00", FactKind::Activity),
+            sub_fact("00:02", FactKind::Interrupted),
+            sub_fact("00:05", FactKind::Activity),
+        ];
+        // The agent went on after it: running in every order of arrival.
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+            let mut m = SessionModel::new("s".into());
+            for i in order {
+                m.apply_fact(&facts[i]);
+            }
+            m.recompute_liveness(Some("2026-06-07T13:00:06.000Z".parse().unwrap()));
+            assert_eq!(sub_status(&m), AgentStatus::Running, "order {order:?}");
+        }
+    }
+
+    #[test]
+    fn an_interruption_neither_outranks_a_recorded_end_nor_touches_main() {
+        let mut m = SessionModel::new("s".into());
+        m.apply_fact(&sub_fact("00:00", FactKind::Interrupted));
+        m.apply_fact(&sub_fact("00:01", FactKind::Ended(AgentStatus::Done)));
+        m.apply_fact(&sub_fact("00:02", FactKind::Interrupted));
+        m.apply_fact(&Fact {
+            agent: Some(MAIN_ID.into()),
+            ts: Some("2026-06-07T13:00:02.000Z".parse().unwrap()),
+            kind: FactKind::Interrupted,
+        });
+        m.recompute_liveness(Some("2026-06-07T13:00:03.000Z".parse().unwrap()));
+        assert_eq!(sub_status(&m), AgentStatus::Done, "a recorded end stands");
+        assert_eq!(m.agent(MAIN_ID).unwrap().status, AgentStatus::Running);
+    }
+
+    #[test]
+    fn a_replay_ending_keeps_an_interrupted_subagent_stopped() {
+        let mut m = SessionModel::new("s".into());
+        m.apply_fact(&sub_fact("00:00", FactKind::Activity));
+        m.apply_fact(&sub_fact("00:02", FactKind::Interrupted));
+        m.end_of_stream();
+        assert_eq!(sub_status(&m), AgentStatus::Stopped);
     }
 
     #[test]
