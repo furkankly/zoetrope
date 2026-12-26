@@ -12,7 +12,10 @@
 //! - a turn whose `stopReason` is `error` or `aborted` ran none of the tool
 //!   calls it lists: pi's agent loop ends the turn there, before executing
 //!   anything (`pi-agent-core` `dist/agent-loop.js`, 1.11.0), so they are not
-//!   stated as calls that never finished;
+//!   stated as calls that never finished. An `aborted` one is the agent cut
+//!   short (Escape, or an RPC client's `abort`) and is stated as `Interrupted`:
+//!   for an extension's subagent it is often the only record of its stop,
+//!   since the spawner's error result can name no run;
 //! - a `system` message is the prompt pi sends, written by the harness, not
 //!   anything the agent did;
 //! - `custom` entries, `label`s and `usage` records are what extensions and
@@ -340,10 +343,14 @@ impl Stream {
                 if !said.trim().is_empty() {
                     out.push(by(FactKind::Reasoning(said)));
                 }
-                // A failed or aborted turn executed none of its calls.
+                // A failed or aborted turn executed none of its calls. An
+                // aborted one is the agent cut short, as Escape cuts it.
                 match m.stop_reason.as_deref() {
                     Some("error") => out.push(meta(FactKind::Tally("errored turns".into()))),
-                    Some("aborted") => out.push(meta(FactKind::Tally("aborted turns".into()))),
+                    Some("aborted") => {
+                        out.push(meta(FactKind::Tally("aborted turns".into())));
+                        out.push(by(FactKind::Interrupted));
+                    }
                     _ => {
                         for call in m.content.tool_calls() {
                             let Some(id) = &call.id else { continue };
@@ -916,13 +923,14 @@ mod tests {
     }
 
     /// A failed turn ran nothing: its calls are not stated, so none is left
-    /// pending forever.
+    /// pending forever. An aborted one also says the agent was cut short.
     #[test]
     fn a_failed_turn_runs_no_calls() {
         let mut s = Stream::new();
         s.push(HEADER);
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}],"model":"m","usage":{"output":0},"stopReason":"aborted"}}"#).unwrap();
-        assert_eq!(kinds(&st), ["Model", "Tally"]);
+        assert_eq!(kinds(&st), ["Model", "Tally", "Interrupted"]);
+        assert_eq!(st.facts[2].agent.as_deref(), Some("main"));
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[],"model":"m","usage":{"output":0},"stopReason":"error","errorMessage":"OAuth refresh failed"}}"#).unwrap();
         assert_eq!(kinds(&st), ["Model", "Tally"]);
     }
