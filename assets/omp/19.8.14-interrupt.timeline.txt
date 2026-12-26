@@ -1,0 +1,14 @@
+2026-12-26T00:41:37.646+00:00  Agent@main
+2026-12-26T00:41:37.698+00:00  Model@main
+2026-12-26T00:41:37.802+00:00  Prompt@main
+2026-12-26T00:41:41.128+00:00  Agent@Sleeper
+2026-12-26T00:41:41.138+00:00  Model@Sleeper
+2026-12-26T00:41:41.145+00:00  Agent@Sleeper Label@Sleeper
+2026-12-26T00:41:41.295+00:00  Model@main Reasoning@main ToolStart@main Tokens@main
+2026-12-26T00:41:41.312+00:00  ToolEnd@main Spawn@main Agent@Sleeper
+2026-12-26T00:41:41.973+00:00  Activity@Sleeper
+2026-12-26T00:41:42.344+00:00  Model@main ToolStart@main Tokens@main
+2026-12-26T00:41:43.601+00:00  Model@Sleeper Reasoning@Sleeper ToolStart@Sleeper Tokens@Sleeper
+2026-12-26T00:41:43.611+00:00  ToolEnd@main
+2026-12-26T00:41:43.614+00:00  Model@main Interrupted@main
+2026-12-26T00:41:43.625+00:00  ToolEnd@Sleeper Interrupted@Sleeper

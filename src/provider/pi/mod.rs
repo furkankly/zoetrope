@@ -38,7 +38,11 @@
 //!   agents settle, with how each ended. The agent's own file opens with a
 //!   `session_init` that names its kind and the call that spawned it;
 //! - omp's `session_exit` record is written when an agent's session is
-//!   disposed of, minutes after its last turn: not anything it did.
+//!   disposed of, minutes after its last turn: not anything it did, except
+//!   the calls it lists as pending when the process ended. Those were cut
+//!   off, and the agent with them: omp runs its task agents in its own
+//!   process, and Escape leaves them running, so quitting omp is how they
+//!   stop mid-call;
 //!
 //! The entries form a tree through `parentId`: a rewind or `/tree` leaves
 //! the branch it left in the file. Every entry is read, in the order it was
@@ -300,6 +304,16 @@ impl Stream {
                 if let Some((call, runs)) = wire::job_runs(custom_type.as_deref(), data) {
                     let call = call.to_string();
                     self.runs(owner, Some(&call), runs, &mut out);
+                }
+                let cut = wire::calls_cut_off(custom_type.as_deref(), data);
+                if !cut.is_empty() {
+                    for call in cut {
+                        out.push(by(FactKind::ToolEnd {
+                            call: call.to_string(),
+                            outcome: Outcome::Err,
+                        }));
+                    }
+                    out.push(by(FactKind::Interrupted));
                 }
             }
             Body::Session(_) | Body::Other(_) => {}
@@ -1022,6 +1036,13 @@ mod tests {
         );
         // Written when the session is disposed of: nothing anyone did.
         assert!(s.push(r#"{"type":"custom","customType":"session_exit","timestamp":"2026-12-25T17:40:00.000Z","data":{"reason":"dispose","kind":"normal"}}"#).is_none());
+        // Unless the process ended with a call still running: cut off, with
+        // the agent running it.
+        let exit = s.push(r#"{"type":"custom","customType":"session_exit","timestamp":"2026-12-25T17:41:00.000Z","data":{"reason":"sigterm","kind":"signal","pendingToolCalls":[{"toolName":"bash","toolCallId":"c9"}]}}"#).unwrap();
+        assert_eq!(kinds(&exit), ["ToolEnd", "Interrupted"]);
+        assert!(
+            matches!(&exit.facts[0].kind, FactKind::ToolEnd { call, outcome: Outcome::Err } if call == "c9")
+        );
     }
 
     /// A foreground task call's result lists each agent that finished, with

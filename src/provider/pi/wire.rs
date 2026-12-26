@@ -391,6 +391,22 @@ pub fn task_runs(details: &Value) -> Vec<Run> {
     out
 }
 
+/// The calls an omp `session_exit` record lists as still running when the
+/// process ended (`pendingToolCalls`): cut off, never to finish. omp writes
+/// the record into every session the process had open, a finished agent's
+/// included, so the list is all it says about the agent.
+pub fn calls_cut_off<'a>(custom_type: Option<&str>, data: &'a Value) -> Vec<&'a str> {
+    if custom_type != Some("session_exit") {
+        return Vec::new();
+    }
+    data.get("pendingToolCalls")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("toolCallId").and_then(Value::as_str))
+        .collect()
+}
+
 /// The call and the runs of an omp `job_result` record: a call that ran in
 /// the background, its result once its agents settled.
 pub fn job_runs<'a>(custom_type: Option<&str>, data: &'a Value) -> Option<(&'a str, Vec<Run>)> {
