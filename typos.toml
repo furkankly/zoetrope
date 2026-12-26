@@ -5,6 +5,11 @@ extend-ignore-re = [
   # The truncation tests assert on deliberately cut strings: "hel…", "sessio…".
   # Anything ending in an ellipsis is a fragment on purpose.
   '"[^"\n]*…"',
+  # A golden file cuts long text the same way, unquoted: "Do noth…".
+  '\b\w+…',
+  # Session and agent ids, in file names and in the golden files that name
+  # agents by them: hex runs like "93bf4c7de2ba" are not words.
+  '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b',
   # A hyphenated prefix, not the word "mis" (e.g. "mis-dispatched").
   '\bmis-\w+',
 ]
@@ -16,9 +21,17 @@ ratatui = "ratatui"
 # Playback jargon rather than a misspelling of "sought": the media event is
 # itself named `seeked`, and a seeked-to frame is the frame a seek landed on.
 seeked = "seeked"
+# The crate flate2, deflate's decoder, read as a misspelling of "flat".
+flate = "flate"
 
 [files]
 # Real captures: opaque call, response and thread ids are full of
 # three-letter "words". Nothing in them is prose we wrote. Claude Code
 # captures are named for their version; the hand-written demo is still checked.
-extend-exclude = ["assets/codex/**/*.jsonl", "assets/claude/[0-9]*/**"]
+# pi's and omp's captures are all named for their version.
+extend-exclude = [
+  "assets/codex/**/*.jsonl",
+  "assets/claude/[0-9]*/**",
+  "assets/pi/[0-9]*/**",
+  "assets/omp/[0-9]*/**",
+]

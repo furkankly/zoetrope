@@ -198,9 +198,14 @@ fn date_and_sort_inner(items: &mut [ReplayItem], complete: bool) {
 /// tailed file so later appends continue where the load stopped, and states
 /// each whole-read sidecar once.
 ///
-/// The provider is read off the content, never a name: the first file any
-/// provider recognises decides, and files that do not belong to the root's
-/// session are ignored.
+/// The provider is read off the content, never a name: of the providers the
+/// files' first lines suggest, the first that finds a session's root among
+/// them decides, and files that do not belong to the root's session are
+/// ignored. Codex, pi and omp are told by a header of their own and tried
+/// in the order given; Claude Code, which any JSON line with a `type`
+/// suggests, after them. A file another agent writes beside its sessions
+/// reads as Claude Code's: omp's `changes.jsonl`, in a session's folder,
+/// which a drop can hand over before the root.
 pub struct Bundle {
     provider: Provider,
     session: String,
@@ -216,23 +221,33 @@ impl Bundle {
     pub fn load(
         files: &[(&str, &str)],
     ) -> Option<(Bundle, Vec<ReplayItem>, crate::state::SessionInfo)> {
-        let provider = files.iter().find_map(|(_, text)| provider_of(text))?;
-        // The same path handed over twice is one file: the first copy wins.
-        let mut seen_paths = std::collections::HashSet::new();
-        let classified: Vec<(SessionFile, &str)> = files
-            .iter()
-            .filter(|(path, _)| seen_paths.insert(*path))
-            .filter_map(|(path, text)| {
-                provider
-                    .session_file_from(Path::new(path), head_of(text))
-                    .map(|f| (f, *text))
-            })
-            .collect();
-        let root = classified
-            .iter()
-            .find(|(f, _)| f.role == FileRole::Root)?
-            .0
-            .clone();
+        let mut suggested: Vec<Provider> = Vec::new();
+        for p in files.iter().filter_map(|(_, text)| provider_of(text)) {
+            if !suggested.contains(&p) {
+                suggested.push(p);
+            }
+        }
+        suggested.sort_by_key(|p| *p == Provider::Claude);
+        let classify = |provider: Provider| {
+            // The same path handed over twice is one file: the first copy wins.
+            let mut seen_paths = std::collections::HashSet::new();
+            let classified: Vec<(SessionFile, &str)> = files
+                .iter()
+                .filter(|(path, _)| seen_paths.insert(*path))
+                .filter_map(|(path, text)| {
+                    provider
+                        .session_file_from(Path::new(path), text)
+                        .map(|f| (f, *text))
+                })
+                .collect();
+            let root = classified
+                .iter()
+                .find(|(f, _)| f.role == FileRole::Root)?
+                .0
+                .clone();
+            Some((provider, classified, root))
+        };
+        let (provider, classified, root) = suggested.into_iter().find_map(classify)?;
         let mut bundle = Bundle {
             provider,
             session: root.session.clone(),
@@ -263,10 +278,7 @@ impl Bundle {
                 out.extend(text.lines().filter_map(|l| stream.push(l)));
                 continue;
             }
-            let Some(file) = self
-                .provider
-                .session_file_from(Path::new(path), head_of(text))
-            else {
+            let Some(file) = self.provider.session_file_from(Path::new(path), text) else {
                 continue;
             };
             if file.session != self.session || file.role == FileRole::Root {
@@ -328,11 +340,6 @@ impl Bundle {
         v.sort();
         v
     }
-}
-
-/// The first non-blank line, for classification.
-fn head_of(text: &str) -> &str {
-    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")
 }
 
 #[cfg(test)]
@@ -450,6 +457,69 @@ mod tests {
         );
         // Nothing any provider reads: no session.
         assert!(Bundle::load(&[("x.txt", "hello")]).is_none());
+    }
+
+    /// An omp session dropped in the page: every file opens with a title
+    /// line, the header after it; a nested agent's header names its
+    /// spawner's file.
+    #[test]
+    fn bundle_reads_omp_and_its_nested_agents() {
+        let title = r#"{"type":"title","v":1,"title":"","updatedAt":"2026-12-25T21:20:52.768Z","pad":"  "}"#;
+        let root_path = "s/2026-12-25T21-20-52-768Z_r.jsonl";
+        let header = |id: &str, parent: &str| {
+            format!(
+                r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-25T21:20:52.768Z","cwd":"/w"{parent}}}"#
+            )
+        };
+        let child = header(
+            "n",
+            &format!(r#","parentSession":"/h/{root_path}","forkTrigger":"task""#),
+        );
+        let root = format!("{title}\n{}\n", header("r", ""));
+        let nester = format!("{title}\n{child}\n");
+        let leaf = format!(
+            "{title}\n{}\n",
+            child
+                .replace(r#""id":"n""#, r#""id":"l""#)
+                .replace(".jsonl", "/Nester.jsonl")
+        );
+        // omp's log of the files its agents changed, which reads as Claude
+        // Code's JSON lines, first, as a drop of the session's folder and
+        // its root can hand it over.
+        let changes = r#"{"type":"change","at":1798238884187,"agent":"Nester.Leaf","parent":"Nester","tool":"write","path":"/w/nested.txt","base":null,"edit":[[0,0,["ok"]]],"sum":"irne5pq8rw01"}"#;
+        let (bundle, items, _info) = Bundle::load(&[
+            ("s/2026-12-25T21-20-52-768Z_r/changes.jsonl", changes),
+            (root_path, root.as_str()),
+            (
+                "s/2026-12-25T21-20-52-768Z_r/Nester/Nester.Leaf.jsonl",
+                leaf.as_str(),
+            ),
+            ("s/2026-12-25T21-20-52-768Z_r/Nester.jsonl", nester.as_str()),
+        ])
+        .unwrap();
+        assert_eq!(bundle.provider(), Provider::Omp);
+        // A file whose title line an earlier read took alone: its header
+        // still opens it as one of the session's agents.
+        let mut bundle = bundle;
+        let late = format!("{}\n", child.replace(r#""id":"n""#, r#""id":"late""#));
+        assert!(
+            !bundle
+                .append(&[("s/2026-12-25T21-20-52-768Z_r/Late.jsonl", late.as_str())])
+                .is_empty()
+        );
+        assert_eq!(bundle.session(), "r");
+        let parent_of = |agent: &str| {
+            items.iter().find_map(|i| {
+                i.facts.iter().find_map(|f| match &f.kind {
+                    FactKind::Agent { parent, .. } if f.agent.as_deref() == Some(agent) => {
+                        parent.clone()
+                    }
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(parent_of("Nester").as_deref(), Some(MAIN_ID));
+        assert_eq!(parent_of("Nester/Nester.Leaf").as_deref(), Some("Nester"));
     }
 
     #[test]

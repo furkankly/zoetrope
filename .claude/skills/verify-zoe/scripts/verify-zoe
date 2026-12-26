@@ -38,6 +38,10 @@ CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(HOME, ".claude"))
 CODEX_HOME = os.environ.get("CODEX_HOME", os.path.join(HOME, ".codex"))
 CLAUDE_PROJECTS = os.path.join(CLAUDE_HOME, "projects")
 CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
+PI_AGENT = os.path.expanduser(os.environ.get("PI_CODING_AGENT_DIR") or os.path.join(HOME, ".pi", "agent"))
+PI_SESSIONS = os.path.expanduser(os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+                                 or os.path.join(PI_AGENT, "sessions"))
+STORES = {"claude": CLAUDE_PROJECTS, "codex": CODEX_SESSIONS, "pi": PI_SESSIONS}
 SCRATCH_MARK = "zoe-verify-"
 # Run ids and scenario names become path components and tmux socket names.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -46,6 +50,84 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 def scratch_dir(run_id, scenario):
     """Where a capture's scratch project lives; cleanup derives it the same way."""
     return os.path.join(tempfile.gettempdir(), f"{SCRATCH_MARK}{run_id}", scenario)
+
+
+def pi_agent_dir(run_id, scenario):
+    """Where a pi capture that needs extensions gets an agent directory of its
+    own, beside its scratch project: the user's pi setup is never touched."""
+    return scratch_dir(run_id, scenario) + ".pi-agent"
+
+
+def make_pi_agent(agent_dir, packages):
+    """An agent directory with the user's login and default model, and the
+    scenario's packages installed by pi itself. Returns pi's install output."""
+    os.makedirs(agent_dir, exist_ok=True)
+    auth = os.path.join(PI_AGENT, "auth.json")
+    if os.path.exists(auth):
+        shutil.copy(auth, os.path.join(agent_dir, "auth.json"))
+        os.chmod(os.path.join(agent_dir, "auth.json"), 0o600)
+    settings = {}
+    try:
+        with open(os.path.join(PI_AGENT, "settings.json")) as f:
+            mine = json.load(f)
+        settings = {k: mine[k] for k in ("defaultProvider", "defaultModel", "defaultThinkingLevel")
+                    if k in mine}
+    except (OSError, ValueError):
+        pass
+    with open(os.path.join(agent_dir, "settings.json"), "w") as f:
+        json.dump(settings, f, indent=1)
+    env = clean_env()
+    env["PI_CODING_AGENT_DIR"] = agent_dir
+    env.pop("PI_CODING_AGENT_SESSION_DIR", None)
+    log = []
+    for pkg in packages:
+        r = subprocess.run(["pi", "install", pkg], cwd=agent_dir, env=env, capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL, timeout=600)
+        log.append(f"$ pi install {pkg}\n{r.stdout}{r.stderr}")
+        if r.returncode != 0:
+            sys.exit(f"verify-zoe: pi install {pkg} failed:\n{r.stdout}{r.stderr}")
+    return "\n".join(log)
+
+
+def omp_home(run_id, scenario):
+    """The home directory an omp capture runs with, beside its scratch project:
+    omp keeps its sessions, settings and caches in `~/.omp`, and the user's is
+    never touched."""
+    return scratch_dir(run_id, scenario) + ".omp-home"
+
+
+def make_omp_home(home, config):
+    """An omp home, with the scenario's settings as an overlay file, and the
+    environment that logs omp in: the access token of the user's pi login, in
+    `ANTHROPIC_OAUTH_TOKEN` for this run only. omp keeps it nowhere. Returns
+    (env additions, the overlay's path or None, the model flags)."""
+    os.makedirs(home, exist_ok=True)
+    add = {"HOME": home}
+    try:
+        with open(os.path.join(PI_AGENT, "auth.json")) as f:
+            login = json.load(f).get("anthropic") or {}
+        if login.get("type") == "oauth" and login.get("access"):
+            if (login.get("expires") or 0) / 1000 < time.time() + 900:
+                sys.exit("verify-zoe: the pi login's access token expires within 15 minutes; "
+                         "run pi once to refresh it")
+            add["ANTHROPIC_OAUTH_TOKEN"] = login["access"]
+    except (OSError, ValueError):
+        pass
+    overlay = None
+    if config:
+        # YAML is a superset of JSON: the overlay is written as JSON.
+        overlay = os.path.join(home, "overlay.yml")
+        with open(overlay, "w") as f:
+            json.dump(config, f, indent=1)
+    model = []
+    try:
+        with open(os.path.join(PI_AGENT, "settings.json")) as f:
+            mine = json.load(f)
+        if mine.get("defaultProvider") and mine.get("defaultModel"):
+            model = ["--model", f"{mine['defaultProvider']}/{mine['defaultModel']}"]
+    except (OSError, ValueError):
+        pass
+    return add, overlay, model
 
 
 def path_forms(path):
@@ -140,11 +222,13 @@ def cmd_doctor(_args):
     else:
         line(False, "zoe binary", "missing: run `cargo build`")
     for name, cmd in (("claude", ["claude", "--version"]), ("codex", ["codex", "--version"]),
-                      ("tmux", ["tmux", "-V"])):
+                      ("pi", ["pi", "--version"]), ("tmux", ["tmux", "-V"])):
         v = version(cmd)
         line(v is not None, name, v or "not on PATH")
-    for label, path in (("claude store", CLAUDE_PROJECTS), ("codex store", CODEX_SESSIONS)):
-        line(os.path.isdir(path), label, path)
+    v = version(["omp", "--version"])
+    line(True, "omp", v or "not on PATH: only the omp scenarios need it")
+    for agent, path in STORES.items():
+        line(os.path.isdir(path), f"{agent} store", path)
     stripped = sorted(k for k in os.environ if k.startswith(("CLAUDE", "REX_"))
                       and k != "CLAUDE_CONFIG_DIR")
     line(True, "agent env", f"captures strip {len(stripped)} inherited CLAUDE*/REX_* variables")
@@ -174,6 +258,12 @@ def run_agent(sc, workdir, out_dir, env):
     if sc["agent"] == "claude":
         cmd = ["claude", "-p", sc["prompt"], "--output-format", "json",
                "--allowedTools", sc.get("allowed_tools", "Bash Read")]
+    elif sc["agent"] == "pi":
+        # `--mode json` prints the session header first: the session id.
+        cmd = ["pi", "-p", "--mode", "json", *sc.get("pi_args", []), sc["prompt"]]
+    elif sc["agent"] == "omp":
+        cmd = ["omp", "-p", "--mode", "json", "--no-title", *sc.get("_omp_flags", []),
+               *sc.get("omp_args", []), sc["prompt"]]
     else:
         cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "read-only"]
         for arg in sc.get("codex_config", []):
@@ -307,6 +397,8 @@ def session_id_of(sc, stdout):
             ev = json.loads(line)
         except ValueError:
             continue
+        if sc["agent"] in ("pi", "omp") and ev.get("type") == "session":
+            return ev.get("id")
         if ev.get("type") == "thread.started":
             return ev.get("thread_id")
     return None
@@ -335,7 +427,25 @@ def first_meta(path):
         return {}
 
 
-def locate(sc, sid, since):
+def pi_header(path):
+    """A pi session file's header, its first line, or {}. omp writes a title
+    line before it."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            h = json.loads(f.readline())
+            if isinstance(h, dict) and h.get("type") == "title":
+                h = json.loads(f.readline())
+        return h if isinstance(h, dict) and h.get("type") == "session" else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pi_dashed(path):
+    """A path as pi names its folder for that working directory."""
+    return "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", path)) + "--"
+
+
+def locate(sc, sid, since, store):
     """The files this capture wrote in the agent's own store."""
     if sc["agent"] == "claude":
         roots = glob.glob(os.path.join(CLAUDE_PROJECTS, "*", sid + ".jsonl"))
@@ -346,6 +456,21 @@ def locate(sc, sid, since):
         side = os.path.splitext(root)[0]
         if os.path.isdir(side):
             files.append(side)
+        return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
+    if sc["agent"] in ("pi", "omp"):
+        # The root sits in pi's folder for the working directory (or straight
+        # in a --session-dir); whatever the session's agents wrote is in the
+        # folder named after it.
+        roots = [p for p in glob.glob(os.path.join(store, "**", f"*_{sid}.jsonl"),
+                                      recursive=True) if pi_header(p).get("id") == sid]
+        if len(roots) != 1:
+            return None
+        root = roots[0]
+        files = [root]
+        # Named after its file's stem, or after its id.
+        for side in (os.path.splitext(root)[0], os.path.join(os.path.dirname(root), sid)):
+            if os.path.isdir(side):
+                files.append(side)
         return {"root": root, "files": files, "store_dir": os.path.dirname(root)}
     roots = glob.glob(os.path.join(CODEX_SESSIONS, "**", f"rollout-*-{sid}.jsonl"), recursive=True)
     if len(roots) != 1:
@@ -368,11 +493,21 @@ def copy_into(files, base, dest):
             shutil.copy2(src, target)
 
 
-def start_follow(run_id, workdir, out_dir):
+def start_follow(run_id, workdir, out_dir, env):
     sock = f"{SCRATCH_MARK}{run_id}"
     subprocess.run(["tmux", "-L", sock, "kill-session", "-t", "follow"], capture_output=True)
+    # zoe looks where the agent writes: a capture's own pi agent directory or
+    # omp home too, so it runs in the agent's environment, with what the
+    # capture removed removed (a session directory of the user's would
+    # outrank the capture's own) and what it set set.
+    where = "env "
+    for k in sorted(set(os.environ) - set(env)):
+        where += f"-u {shlex.quote(k)} "
+    for k in ("PI_CODING_AGENT_DIR", "HOME"):
+        if env.get(k) and env[k] != os.environ.get(k):
+            where += f"{k}={shlex.quote(env[k])} "
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "follow", "-x", "160", "-y",
-                    "45", f"{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
+                    "45", f"{where}{shlex.quote(ZOE)} {shlex.quote(workdir)}"], check=True)
     return sock
 
 
@@ -407,12 +542,35 @@ def cmd_capture(args):
         with open(mpath, "w") as f:
             json.dump(manifest, f, indent=1)
 
+    store = STORES.get(sc["agent"])
+    env = clean_env()
+    if sc.get("pi_packages"):
+        agent_dir = pi_agent_dir(run_id, args.scenario)
+        with open(os.path.join(out_dir, "pi-install.txt"), "w") as f:
+            f.write(make_pi_agent(agent_dir, sc["pi_packages"]))
+        env["PI_CODING_AGENT_DIR"] = agent_dir
+        env.pop("PI_CODING_AGENT_SESSION_DIR", None)
+        store = os.path.join(agent_dir, "sessions")
+        manifest["pi_agent_dir"] = agent_dir
+    if sc["agent"] == "omp":
+        home = omp_home(run_id, args.scenario)
+        add, overlay, model = make_omp_home(home, sc.get("omp_config"))
+        # omp reads its directories from these before its home: left set,
+        # the capture would write into the user's store.
+        for k in ("PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_CONFIG_DIR",
+                  "XDG_DATA_HOME"):
+            env.pop(k, None)
+        env.update(add)
+        sc["_omp_flags"] = model + (["--config", overlay] if overlay else [])
+        store = os.path.join(home, ".omp", "agent", "sessions")
+        manifest["omp_home"] = home
+    manifest["store"] = store
     save()
     sock = None
     if args.follow:
-        if sc["agent"] != "claude":
-            sys.exit("verify-zoe: --follow is for Claude Code scenarios (zoe <dir> follows a Claude project)")
-        sock = start_follow(run_id, workdir, out_dir)
+        if sc["agent"] == "codex":
+            sys.exit("verify-zoe: --follow is for Claude Code, pi and omp scenarios (zoe <dir> follows their project)")
+        sock = start_follow(run_id, workdir, out_dir, env)
         manifest["tmux_socket"] = sock
         save()
     since = time.time()
@@ -430,25 +588,24 @@ def cmd_capture(args):
 
         t = threading.Thread(target=snapper, daemon=True)
         t.start()
-        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+        proc, took = run_agent(sc, workdir, out_dir, env)
         time.sleep(3)
         stop.set()
         t.join()
         snap(sock, "follow", os.path.join(out_dir, "follow-final.txt"))
     else:
-        proc, took = run_agent(sc, workdir, out_dir, clean_env())
+        proc, took = run_agent(sc, workdir, out_dir, env)
     manifest["agent_exit"] = proc.returncode
     manifest["agent_seconds"] = round(took)
     sid = session_id_of(sc, proc.stdout)
     manifest["session_id"] = sid
-    found = locate(sc, sid, since) if sid else None
+    found = locate(sc, sid, since, store) if sid else None
     if not found:
         save()
         sys.exit(f"verify-zoe: the agent exited {proc.returncode} and no session was found "
                  f"(session id {sid!r}); see {out_dir}/agent.stderr")
     manifest.update(found)
-    base = CLAUDE_PROJECTS if sc["agent"] == "claude" else CODEX_SESSIONS
-    copy_into(found["files"], base, os.path.join(out_dir, "transcript"))
+    copy_into(found["files"], store, os.path.join(out_dir, "transcript"))
     save()
     print(f"session {sid}: {len(found['files'])} file(s), agent exit {proc.returncode}, {round(took)}s")
     # Check now, inside zoe's liveness window: once a session has been quiet
@@ -521,7 +678,7 @@ def manifest_of(run_dir, scenario):
 
 def session_copy(run_dir, scenario, m):
     """The capture's main session file in the evidence copy, which outlives cleanup."""
-    base = CLAUDE_PROJECTS if m.get("agent") == "claude" else CODEX_SESSIONS
+    base = m.get("store") or STORES[m.get("agent", "codex")]
     if not m.get("root"):
         sys.exit(f"verify-zoe: the {scenario} capture found no session; nothing to check")
     path = os.path.join(run_dir, scenario, "transcript", os.path.relpath(m["root"], base))
@@ -593,7 +750,8 @@ def git_config(key):
 def instruction_files():
     """The user's own instruction files, which the agents put into a session."""
     paths = [os.path.join(CLAUDE_HOME, "CLAUDE.md"), os.path.join(CODEX_HOME, "AGENTS.md"),
-             os.path.join(CODEX_HOME, "AGENTS.override.md")]
+             os.path.join(CODEX_HOME, "AGENTS.override.md"), os.path.join(PI_AGENT, "AGENTS.md"),
+             os.path.join(PI_AGENT, "SYSTEM.md"), os.path.join(PI_AGENT, "APPEND_SYSTEM.md")]
     paths += glob.glob(os.path.join(CLAUDE_HOME, "rules", "**", "*.md"), recursive=True)
     return [open(p, encoding="utf-8").read() for p in paths if os.path.isfile(p)]
 
@@ -602,7 +760,7 @@ def setup_names():
     """How the machine's own skills and MCP servers show up in a session."""
     names = []
     for d in (os.path.join(CODEX_HOME, "skills"), os.path.join(HOME, ".agents", "skills"),
-              os.path.join(CLAUDE_HOME, "skills")):
+              os.path.join(CLAUDE_HOME, "skills"), os.path.join(PI_AGENT, "skills")):
         if os.path.isdir(d):
             names += [f"skills/{n}/" for n in os.listdir(d) if not n.startswith(".")]
     for path in (os.path.join(CODEX_HOME, "config.toml"),):
@@ -619,17 +777,23 @@ def local_timezone():
 
 
 def fixture_name(m, scenario):
-    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex."""
+    """`2.1.352-agents` for Claude Code, `cli-0.180.0-mcp` for Codex, `1.11.0-tools` for pi,
+    `19.8.14-agents` for omp."""
     ver = re.search(r"\d+\.\d+\.\d+", m.get("agent_version") or "")
     if not ver:
         sys.exit(f"verify-zoe: no version in {m.get('agent_version')!r}; pass --name")
     rest = scenario.split("-", 1)[1] if "-" in scenario else scenario
-    return (ver.group(0) if m["agent"] == "claude" else f"cli-{ver.group(0)}") + "-" + rest
+    prefix = {"codex": "cli-"}.get(m["agent"], "")
+    return prefix + ver.group(0) + "-" + rest
 
 
 def fixture_files(m, transcript):
     """(source, path inside the fixture) for every file zoe reads. Nothing else is kept."""
     out = []
+    root_dir = transcript
+    if m["agent"] in ("pi", "omp"):
+        name = os.path.basename(m["root"])
+        root_dir = next((d for d, _dirs, files in os.walk(transcript) if name in files), transcript)
     for dirpath, _dirs, files in os.walk(transcript):
         for f in files:
             src = os.path.join(dirpath, f)
@@ -637,6 +801,13 @@ def fixture_files(m, transcript):
             if m["agent"] == "codex":
                 if f.startswith("rollout-") and f.endswith(".jsonl"):
                     out.append((src, rel))
+                continue
+            if m["agent"] in ("pi", "omp"):
+                # Kept as a --session-dir holds it: the root, and the folder
+                # named after it, without the folder the root sits in (the
+                # scratch path's, unless the store was a session directory).
+                if f.endswith(".jsonl") and pi_header(src):
+                    out.append((src, os.path.relpath(src, root_dir)))
                 continue
             parts = rel.split(os.sep)[1:]  # drop the project folder
             sid = m["session_id"]
@@ -661,9 +832,19 @@ def anonymizer(m, scenario):
     for text in instructions:
         pairs += [(json_escaped(text), removed), (text, removed)]
     paths = []
+    if m.get("omp_home"):
+        # omp's home is the demo's home, and its folder for the scratch
+        # project the one it would name the demo project's: an agent's header
+        # records its spawner's file by that path.
+        for h in path_forms(m["omp_home"]):
+            paths.append((h, "/Users/demo"))
+        if m.get("store_dir"):
+            paths.append((os.path.basename(m["store_dir"]), f"-work-{scenario}"))
     # The /private form first: the short form is inside it.
     for wd in ("/private" + m["workdir"], m["workdir"]):
-        paths += [(wd, work), (dashed(wd), dashed(work))]
+        paths += [(wd, work), (dashed(wd), dashed(work)),
+                  # pi's folder name for it, and pi extensions' temp folders.
+                  (pi_dashed(wd)[2:-2], pi_dashed(work)[2:-2])]
     for t in ("/private" + tmp, tmp):
         if t != "/tmp":
             paths += [(t, "/tmp"), (dashed(t), "-tmp")]
@@ -816,10 +997,37 @@ def cut_codex(r):
     return changed
 
 
+def cut_pi(r):
+    # The system prompt pi sends: the machine's context files, skills and
+    # tools. zoe reads nothing in it.
+    msg = r.get("message")
+    if r.get("type") == "message" and isinstance(msg, dict) and msg.get("role") == "system":
+        msg["content"] = "(the system prompt, removed)"
+        for k in ("sections", "toolsAdded", "toolsRemoved"):
+            msg.pop(k, None)
+        return True
+    # omp keeps the same in a `committed-head` record and in each agent's
+    # `session_init`, beside the task and the spawning call zoe reads there.
+    data = r.get("data")
+    if r.get("customType") == "committed-head" and isinstance(data, dict):
+        r["data"] = {"systemPrompt": ["(the system prompt, removed)"]}
+        return True
+    if r.get("type") == "session_init":
+        changed = False
+        for k in ("systemPrompt", "tools", "mountedTools"):
+            if k in r:
+                r[k] = ["(removed)"] if k == "systemPrompt" else []
+                changed = True
+        return changed
+    return False
+
+
 def trim(text, provider):
     if provider == "claude":
         text = "".join(l for l in text.splitlines(keepends=True) if record_kind(l) not in TRIM)
         return edit_records(text, cut_claude)
+    if provider in ("pi", "omp"):
+        return edit_records(text, cut_pi)
     return edit_records(text, cut_codex)
 
 
@@ -870,7 +1078,8 @@ def cmd_promote(args):
         sys.exit("verify-zoe: refusing to promote; teach anonymizer() the value above")
     root_rel = next(rel for _src, rel in files
                     if rel == f"{m['session_id']}.jsonl" or
-                    (provider == "codex" and m["session_id"] in os.path.basename(rel)))
+                    (provider == "codex" and m["session_id"] in os.path.basename(rel)) or
+                    (provider in ("pi", "omp") and rel == os.path.basename(m["root"])))
     write_tree(dest, texts)
     if texts != full:
         with tempfile.TemporaryDirectory() as untrimmed:
@@ -899,7 +1108,9 @@ def cmd_promote(args):
         sys.exit("verify-zoe: the anonymized fixture no longer shows its scenario; not promoted")
 
     # UPDATE_GOLDEN rewrites every fixture's goldens; only the new ones may change.
-    test = f"provider::{provider}::tests::captures_conform"
+    # omp's format is pi's, read by the same module.
+    module = "pi" if provider == "omp" else provider
+    test = f"provider::{module}::tests::captures_conform"
     env = dict(os.environ, UPDATE_GOLDEN="1")
     g = subprocess.run(["cargo", "test", "-q", "--lib", test], cwd=ROOT, env=env,
                        capture_output=True, text=True)
@@ -918,6 +1129,12 @@ def cmd_promote(args):
         for f in glob.glob(dest + ".*.txt"):
             os.remove(f)
         sys.exit("verify-zoe: writing the golden files failed; promoted nothing")
+    missing = [f for f in (dest + ".model.txt", dest + ".timeline.txt") if not os.path.exists(f)]
+    if missing:
+        shutil.rmtree(dest)
+        for f in glob.glob(dest + ".*.txt"):
+            os.remove(f)
+        sys.exit(f"verify-zoe: {test} wrote no golden file ({', '.join(missing)}); promoted nothing")
     print(f"promoted {len(files)} file(s) to {os.path.relpath(dest, ROOT)}, golden files written.")
     print("review before committing: git status assets/ && git diff assets/")
     return 0
@@ -1012,6 +1229,33 @@ def cmd_cleanup(args):
         elif m.get("agent") == "codex":
             for p in rollouts:
                 if first_meta(p).get("cwd") in forms:
+                    os.remove(p)
+                    removed.append(p)
+        elif m.get("agent") == "omp":
+            # A capture's own omp home, sessions and all.
+            home = omp_home(run_id, scenario)
+            if os.path.isdir(home):
+                shutil.rmtree(home)
+                removed.append(home)
+        elif m.get("agent") == "pi":
+            # A capture's own agent directory, sessions and all.
+            agent_dir = pi_agent_dir(run_id, scenario)
+            if os.path.isdir(agent_dir):
+                shutil.rmtree(agent_dir)
+                removed.append(agent_dir)
+            # pi's folder for the scratch path, and in a --session-dir, the
+            # sessions whose header names it, with the folders named after them.
+            for form in forms:
+                d = os.path.join(PI_SESSIONS, pi_dashed(form))
+                if os.path.isdir(d):
+                    shutil.rmtree(d)
+                    removed.append(d)
+            for p in glob.glob(os.path.join(PI_SESSIONS, "*.jsonl")):
+                if pi_header(p).get("cwd") in forms:
+                    side = os.path.splitext(p)[0]
+                    if os.path.isdir(side):
+                        shutil.rmtree(side)
+                        removed.append(side)
                     os.remove(p)
                     removed.append(p)
         if os.path.isdir(workdir):

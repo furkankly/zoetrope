@@ -67,7 +67,8 @@ extension (within its own layout a provider may still read what its format
 puts only in a name, as Codex's rewound files carry their rollout id); and any
 file of a session opens the session, since every format
 seen names the root from every file of it. Beneath both sits how the bytes are
-stored: a file compressed once finished (Codex's `.jsonl.zst`) is decoded by
+stored: a file compressed once finished (Codex's `.jsonl.zst`, omp's archived
+`.jsonl.gz`) is decoded by
 `provider::text`, told by its first bytes too, so no provider sees anything but
 text.
 

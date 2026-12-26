@@ -1,0 +1,26 @@
+{
+ "agent": "pi",
+ "summary": "@gotgenes/pi-subagents: two foreground agents, one failing a command",
+ "guards": {
+  "subagents": "a session file in the tasks folder of the folder named after the root is one of its agents",
+  "parents": "each agent's header parentSession is the root's bare id",
+  "endings": "no agent is left running once the session ends"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "pi_packages": [
+  "npm:@gotgenes/pi-subagents@27.0.0"
+ ],
+ "timeout_s": 900,
+ "prompt": "This is a verification run of the subagent tool. Do exactly this, one call at a time, then stop:\n1. Call the subagent tool with subagent_type: \"general-purpose\", run_in_background: false, description: \"read notes\", prompt: \"Read notes.txt with the read tool and reply with its first line. Do nothing else.\"\n2. Call the subagent tool with subagent_type: \"general-purpose\", run_in_background: false, description: \"failing command\", prompt: \"Run the shell command `cat missing.txt` once with bash. It fails; that is expected, do not retry it. Reply with the error.\"\nDo none of their work yourself. Then reply with one short sentence.",
+ "expect": {
+  "subagents": 2,
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "tools_min": 4,
+  "errors_min": 1
+ }
+}

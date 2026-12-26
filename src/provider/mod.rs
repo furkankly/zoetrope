@@ -74,6 +74,7 @@ use crate::fact::Statement;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod env;
+pub(crate) mod pi;
 pub(crate) mod summary;
 // Beneath every provider: a file's bytes as text, decompressed if need be.
 // Public for the feeders outside this crate (`inspect`, the browser).
@@ -89,17 +90,33 @@ pub(crate) mod harness;
 pub enum Provider {
     Claude,
     Codex,
+    Pi,
+    /// omp (oh-my-pi), a fork of pi that writes pi's format in its own
+    /// directories: read by pi's code, named as itself.
+    Omp,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
+    pub const ALL: [Provider; 4] = [
+        Provider::Claude,
+        Provider::Codex,
+        Provider::Pi,
+        Provider::Omp,
+    ];
 
     /// The name on the command line and under `assets/`.
     pub fn name(self) -> &'static str {
         match self {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
+            Provider::Pi => "pi",
+            Provider::Omp => "omp",
         }
+    }
+
+    /// Whether this provider's files are pi's format: pi's, and omp's.
+    pub(crate) fn pi_format(self) -> bool {
+        matches!(self, Provider::Pi | Provider::Omp)
     }
 
     /// The reverse of [`name`](Self::name), for `--provider`.
@@ -120,6 +137,7 @@ impl Provider {
 pub enum Stream {
     Claude(claude::Stream),
     Codex(codex::Stream),
+    Pi(Box<pi::Stream>),
 }
 
 impl Stream {
@@ -129,20 +147,45 @@ impl Stream {
         match self {
             Stream::Claude(s) => s.push(line),
             Stream::Codex(s) => s.push(line),
+            Stream::Pi(s) => s.push(line),
         }
     }
 }
 
 /// Which provider wrote this text, from its first record. Content, never a
-/// path or an extension: a Codex line carries a `payload`, a Claude line a
-/// `type` at the top level and nothing else this looks at.
+/// path or an extension: a Codex line carries a `payload`, a pi file opens
+/// with its `session` header, an omp file with a `title` line and then that
+/// header, a Claude line has a `type` at the top level and nothing else this
+/// looks at. The title line is all that tells omp's files from pi's, and omp
+/// writes it from 17.0.0 on: an older omp file reads as pi's.
 pub fn provider_of(head: &str) -> Option<Provider> {
-    let line = head.lines().find(|l| !l.trim().is_empty())?;
-    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let mut lines = head
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok());
+    let v = lines.next()??;
     let obj = v.as_object()?;
     let kind = obj.get("type").and_then(|t| t.as_str());
+    let pi_header = |o: &serde_json::Map<String, serde_json::Value>| {
+        o.get("type").and_then(|t| t.as_str()) == Some("session")
+            && o.contains_key("id")
+            && o.contains_key("cwd")
+    };
     if kind == Some("session_meta") || obj.contains_key("payload") {
         return Some(Provider::Codex);
+    }
+    if pi_header(obj) {
+        return Some(Provider::Pi);
+    }
+    // omp's title line. Claude Code writes no record of this type, so one
+    // whose header is not there yet, or not whole, is no one's yet rather
+    // than Claude Code's: a file caught as omp creates it.
+    if kind == Some("title") {
+        return lines
+            .next()
+            .flatten()
+            .is_some_and(|n| n.as_object().is_some_and(pi_header))
+            .then_some(Provider::Omp);
     }
     kind.map(|_| Provider::Claude)
 }
@@ -358,6 +401,7 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::all_paths(scope),
             Provider::Codex => codex::discovery::all_paths(scope),
+            Provider::Pi | Provider::Omp => pi::discovery::all_paths(self, scope),
         }
     }
 
@@ -368,6 +412,7 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::homes(),
             Provider::Codex => codex::discovery::homes(),
+            Provider::Pi | Provider::Omp => pi::discovery::homes(self),
         }
     }
 
@@ -376,6 +421,9 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::session_file(path),
             Provider::Codex => codex::discovery::session_file(path),
+            Provider::Pi | Provider::Omp => {
+                pi::discovery::session_file(path).filter(|f| f.provider == self)
+            }
         }
     }
 
@@ -386,6 +434,7 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::related_paths(file),
             Provider::Codex => codex::discovery::related_paths(file),
+            Provider::Pi | Provider::Omp => pi::discovery::related_paths(file),
         }
     }
 
@@ -394,16 +443,32 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::project_key(cwd),
             Provider::Codex => codex::discovery::project_key(cwd),
+            Provider::Pi | Provider::Omp => pi::discovery::project_key(cwd),
         }
     }
 
     /// [`session_file`](Self::session_file) without a filesystem: the path a
-    /// file came with and its first bytes. A Claude file is classified by its
-    /// path, a Codex file by its first line. The browser's way in.
+    /// file came with and its text from the start, as much as is at hand. A
+    /// Claude file is classified by its path, a Codex file by its first line,
+    /// a pi or omp file by its header (after omp's title line). The
+    /// browser's way in.
     pub fn session_file_from(self, path: &Path, head: &str) -> Option<SessionFile> {
         match self {
             Provider::Claude => claude::discovery::classify_path(path, SystemTime::UNIX_EPOCH),
             Provider::Codex => codex::discovery::classify_head(path, head, SystemTime::UNIX_EPOCH),
+            // An omp file's head is two lines, and the page may have read
+            // the title line already, alone: what follows is still omp's,
+            // as nothing else writes into an omp session.
+            Provider::Omp => {
+                pi::discovery::classify_head(path, head, SystemTime::UNIX_EPOCH).map(|f| {
+                    SessionFile {
+                        provider: self,
+                        ..f
+                    }
+                })
+            }
+            Provider::Pi => pi::discovery::classify_head(path, head, SystemTime::UNIX_EPOCH)
+                .filter(|f| f.provider == self),
         }
     }
 
@@ -415,6 +480,7 @@ impl Provider {
         match self {
             Provider::Claude => claude::discovery::store_of(path),
             Provider::Codex => codex::discovery::store_of(path),
+            Provider::Pi | Provider::Omp => pi::discovery::store_of(path),
         }
     }
 
@@ -423,6 +489,7 @@ impl Provider {
         match self {
             Provider::Claude => Stream::Claude(claude::discovery::stream_for(file)),
             Provider::Codex => Stream::Codex(codex::Stream::new()),
+            Provider::Pi | Provider::Omp => Stream::Pi(Box::new(pi::Stream::for_file(file))),
         }
     }
 
@@ -432,7 +499,7 @@ impl Provider {
     pub fn sidecar(self, file: &SessionFile, text: &str) -> Option<Statement> {
         match self {
             Provider::Claude => claude::discovery::sidecar(file, text),
-            Provider::Codex => None,
+            Provider::Codex | Provider::Pi | Provider::Omp => None,
         }
     }
 }
@@ -513,15 +580,20 @@ pub fn open(target: &Target, only: Option<Provider>) -> Result<Session, OpenErro
                 return Err(OpenError::NotFound(target.clone()));
             }
             // Content first; failing that (an empty, just-created file), the
-            // first provider whose layout claims the path.
-            let p = only
-                .or_else(|| read_head(path).and_then(|head| provider_of(&head)))
-                .or_else(|| {
-                    Provider::ALL
-                        .into_iter()
-                        .find(|p| p.session_file(path).is_some())
-                })
-                .ok_or_else(|| OpenError::Unrecognized(path.clone()))?;
+            // first provider whose layout claims the path. pi and omp are one
+            // format, so between the two the file's first line says whose it
+            // is, whichever was asked for.
+            let sniffed = read_head(path).and_then(|head| provider_of(&head));
+            let p = match (only, sniffed) {
+                (Some(asked), Some(found)) if asked.pi_format() && found.pi_format() => Some(found),
+                (asked, found) => asked.or(found),
+            }
+            .or_else(|| {
+                Provider::ALL
+                    .into_iter()
+                    .find(|p| p.session_file(path).is_some())
+            })
+            .ok_or_else(|| OpenError::Unrecognized(path.clone()))?;
             // Any file of a session opens the session: the rest of it, root
             // included, is wherever the provider says files of one session are.
             p.session_file(path)
@@ -581,6 +653,10 @@ fn read_head(path: &Path) -> Option<String> {
     let mut line = String::new();
     while reader.read_line(&mut line).ok()? > 0 {
         if !line.trim().is_empty() {
+            // omp's title line: the header is the next.
+            if line.contains(r#""type":"title""#) {
+                reader.read_line(&mut line).ok()?;
+            }
             return Some(line);
         }
         line.clear();
@@ -620,6 +696,24 @@ mod tests {
                 r#"{"type":"user","uuid":"u","agentId":"a1","message":{"role":"user","content":"x"}}"#
             ),
             Some(Provider::Claude)
+        );
+        // omp: a title line, then pi's header. A title line alone, or before
+        // a header not yet whole, is no one's yet.
+        assert_eq!(
+            provider_of(concat!(
+                r#"{"type":"title","v":1,"title":"","pad":" "}"#,
+                "\n",
+                r#"{"type":"session","version":3,"id":"x","timestamp":"2026-12-25T21:20:52.768Z","cwd":"/w"}"#
+            )),
+            Some(Provider::Omp)
+        );
+        assert_eq!(
+            provider_of(r#"{"type":"title","v":1,"title":"","pad":" "}"#),
+            None
+        );
+        assert_eq!(
+            provider_of("{\"type\":\"title\",\"v\":1}\n{\"type\":\"session\",\"ver"),
+            None
         );
         assert_eq!(provider_of(r#"{"agentType":"guide"}"#), None);
         assert_eq!(provider_of("not json"), None);

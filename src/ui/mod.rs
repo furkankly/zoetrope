@@ -231,6 +231,9 @@ pub(crate) fn compute_scrubber_tally(
     let mut counts = vec![0u64; width];
     let mut spawn_at = vec![false; width];
     let mut fail_at = vec![false; width];
+    // An agent is born once, at the first record that names it; a later
+    // one (a spawner's result naming the agent it ran) is not a second birth.
+    let mut born = std::collections::BTreeSet::new();
     for c in 0..width {
         let (a, b) = (col_idx(c), if c + 1 < width { col_idx(c + 1) } else { len });
         for f in items[a..b].iter().flat_map(|it| it.facts.iter()) {
@@ -251,7 +254,7 @@ pub(crate) fn compute_scrubber_tally(
                 // starts to exist. The root is not spawned: it exists before
                 // its first line, which merely names it.
                 FactKind::Agent { kind, .. } if *kind != crate::fact::AgentKind::Main => {
-                    spawn_at[c] = true
+                    spawn_at[c] |= born.insert(f.agent.as_deref());
                 }
                 _ => {}
             }
@@ -276,7 +279,10 @@ pub(crate) fn compute_scrubber_tally(
 /// the left, transport tag on the right).
 /// The spawn mark on the scrubber strip and in the narration line: the
 /// session's provider's own emblem, in its own colour. Claude's sunburst in
-/// coral, Codex's circled star in green, a plain star in a neutral for a
+/// coral, Codex's circled star in green, pi's own letter in blue (pi has no
+/// emblem of its own; the letter is in every font), omega in violet for omp,
+/// pi's fork (a Greek letter beside pi's, for the same reason), a plain star
+/// in a neutral for a
 /// session whose root has not been stated yet. Two columns wide, like the
 /// other marks. Dingbats on purpose: every terminal and the browser's font
 /// atlas render them, the hexagon block is not. The browser's atlas drops the
@@ -286,6 +292,8 @@ fn spawn_mark(provider: Option<crate::provider::Provider>) -> (&'static str, Col
     match provider {
         Some(Provider::Claude) => ("❋ ", Color::Indexed(173)),
         Some(Provider::Codex) => ("❂ ", Color::Indexed(36)),
+        Some(Provider::Pi) => ("π ", Color::Indexed(110)),
+        Some(Provider::Omp) => ("ω ", Color::Indexed(140)),
         None => ("✦ ", Color::Indexed(252)),
     }
 }

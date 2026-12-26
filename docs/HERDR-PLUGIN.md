@@ -131,7 +131,10 @@ socket docs at v0.9.0, and live responses.
   whole object is absent until an integration reports a session.
 - `AgentSessionRefKind` is `"id"` or `"path"`. Herdr maps `herdr:claude` and
   `herdr:codex` to an id, reported by each agent's `SessionStart` hook; `pi` and
-  `omp` store a path, and zoetrope does not read those agents.
+  `omp` (Herdr 0.9.5) report the session's file as a path, or its id before
+  the session has a file. The plugin passes either on, and opens a pi or omp
+  pane only when `zoe --help` names omp, since those arrived in zoe after the
+  plugin.
 - `PluginInvocationContext` is flat: `focused_pane_id`, `focused_pane_agent`,
   `focused_pane_cwd`, `focused_pane_status`, `workspace_cwd`, and so on.
 - Action `contexts` are `global`, `workspace`, `tab`, `pane`, `selection`,

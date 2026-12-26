@@ -44,10 +44,23 @@ Built on [ratatui](https://ratatui.rs) and [rataflow](https://github.com/furkank
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://claude.com/claude-code) | `~/.claude/projects/` | ✓ | ✓ | ✓ sessions and subagents |
 | [Codex](https://openai.com/codex/) CLI and desktop app | `~/.codex/sessions/` | ✓ | ✓ | ✓ sessions and subagents |
+| [pi](https://github.com/earendil-works/pi) | `~/.pi/agent/sessions/` | ✓ | ✓ | ✓ sessions and subagents |
+| [omp](https://omp.sh) | `~/.omp/agent/sessions/`, and `archive/sessions/` for what `omp gc` archived | ✓ | ✓ | ✓ sessions and subagents |
 
 zoetrope reads a session from any of its files and tells the formats apart by
-content, so `zoe <file>` works for either, and `zoe <id>` finds a session by id
-across both.
+content, so `zoe <file>` works for any of them, and `zoe <id>` finds a session by
+id across all of them.
+
+pi has no subagents of its own; extensions add them. zoetrope finds the agents
+any extension spawns when it keeps their transcripts in the folder named after
+the session, and reads how each one ended from
+[pi-subagents](https://www.npmjs.com/package/pi-subagents),
+[@tintinweb/pi-subagents](https://www.npmjs.com/package/@tintinweb/pi-subagents)
+and [@gotgenes/pi-subagents](https://www.npmjs.com/package/@gotgenes/pi-subagents).
+Another extension's agents end when they go quiet. An extension that keeps no
+transcript of an agent leaves nothing to draw. omp's own `task` tool is read in
+full, nested agents included; a session from omp before 17.0.0 shows as pi and
+opens by its path.
 
 ![zoetrope replaying a Codex CLI session as a flow graph](https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope-codex.gif)
 
@@ -91,7 +104,7 @@ session running there, so the plugin in
 opens that exact session in `zoe`, without you naming a file or an id.
 
 ```bash
-herdr integration install claude          # and/or codex, so Herdr learns session ids
+herdr integration install claude          # and/or codex, pi, omp, so Herdr learns sessions
 herdr plugin install furkankly/zoetrope/herdr-plugin
 herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 ```
@@ -126,8 +139,12 @@ scrub, follow, pause, jump back to live.
 
 zoe looks where the agents write. For Claude Code that is `~/.claude`, or the
 `CLAUDE_CONFIG_DIR` it starts with, set in your shell, in `~/.claude/settings.json`
-or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. Run zoe in the
-same environment as the agent and it finds the session.
+or in managed settings. For Codex it is `~/.codex`, or `CODEX_HOME`. For pi it is
+`~/.pi/agent`, or `PI_CODING_AGENT_DIR`, or `PI_CODING_AGENT_SESSION_DIR`, or the
+`sessionDir` in its settings. For omp it
+is `~/.omp/agent` and its profiles, or the same two variables, or where `PI_CONFIG_DIR`
+or `XDG_DATA_HOME` moved it. Run zoe in the same
+environment as the agent and it finds the session.
 
 If your sessions live in more than one place, say a work account and a personal
 one, list the extra folders and zoe searches them too:
@@ -135,6 +152,8 @@ one, list the extra folders and zoe searches them too:
 ```bash
 export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"  # Claude config dirs
 export ZOE_CODEX_HOMES="$HOME/.codex-work"                           # Codex homes
+export ZOE_PI_SESSION_DIRS="$HOME/pi-work/sessions"                  # pi session dirs
+export ZOE_OMP_SESSION_DIRS="$HOME/omp-work/sessions"                # omp session dirs
 ```
 
 Separate the folders with `:` (`;` on Windows), as in `PATH`. If an id matches
@@ -270,10 +289,10 @@ and [`docs/ARCHITECTURE.md`](https://github.com/furkankly/zoetrope/blob/main/doc
 
 ## A note on the transcript format
 
-The transcript formats zoetrope reads are undocumented and internal to Claude Code and
-Codex, so they can change without warning. zoetrope is built to degrade rather than
+The transcript formats zoetrope reads are undocumented and internal to the agents
+that write them, so they can change without warning. zoetrope is built to degrade rather than
 break: unrecognized records are skipped, missing fields fall back, and a malformed line
-never takes down the session. If a new release of either makes something render oddly,
+never takes down the session. If a new release of any of them makes something render oddly,
 please [open an issue](https://github.com/furkankly/zoetrope/issues).
 
 ## Contributing

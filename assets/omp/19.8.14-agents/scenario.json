@@ -1,0 +1,38 @@
+{
+ "agent": "omp",
+ "summary": "omp's task tool: two agents in parallel, one failing a command, then one that spawns a nested agent",
+ "guards": {
+  "subagents": "a session file in the folder named after the root, at any depth, is one of its agents; a nested agent's id carries its spawner's (Nester.Leaf)",
+  "parents": "each agent's header parentSession names the file of the agent that spawned it: the root's for the first agents, Nester's for the nested one (Nester/Nester.Leaf.jsonl names Nester.jsonl)",
+  "spawns": "each agent's session_init names the call that spawned it (parentToolCallId)",
+  "endings": "no agent is left running once the session ends: omp's task runs in the background, and each run's end is a job_result record"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "omp_config": {
+  "task": {
+   "maxRecursionDepth": 2
+  }
+ },
+ "omp_args": [
+  "--thinking",
+  "low",
+  "--wait-async"
+ ],
+ "timeout_s": 900,
+ "prompt": "This is a verification run of the task tool. Do exactly this, then stop:\n1. In one task call, run two agents in parallel: one named ReadNotes that reads notes.txt and reports its first line; one named CatMissing that runs the shell command `cat missing.txt` once with bash (it fails; that is expected, it must not retry) and reports the error. Wait until both are done.\n2. In a second task call, run one agent named Nester whose assignment is: use the task tool yourself to run one nested agent named Leaf that writes the file nested.txt containing ok; wait for it, then report. Wait until Nester is done.\n3. Write done.txt containing done.\nDo none of the agents' work yourself. Then reply with one short sentence.",
+ "expect": {
+  "subagents": 4,
+  "forbid_statuses": [
+   "running"
+  ],
+  "pending_max": 0,
+  "tools_min": 6,
+  "errors_min": 1
+ },
+ "captured": {
+  "agent_version": "omp/19.8.14",
+  "on": "2026-12-26"
+ }
+}

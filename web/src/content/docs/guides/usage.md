@@ -29,8 +29,9 @@ where the playhead starts (the live edge instead of the beginning).
 The [browser app](/app/) boots into a bundled demo. To watch your own session:
 
 - **Sessions** (Chromium browsers): click **Sessions**, point it at
-  `~/.claude/projects` (Claude Code) or `~/.codex/sessions` (Codex), pick a
-  session, and follow it live. zoetrope reads every file of the session, then
+  `~/.claude/projects` (Claude Code), `~/.codex/sessions` (Codex),
+  `~/.pi/agent/sessions` (pi) or `~/.omp/agent/sessions` (omp), pick a session,
+  and follow it live. zoetrope reads every file of the session, then
   tails the folder for new activity, including agents spawned after you picked.
   This is the same "follow a running session" flow as the native app, built on
   the File System Access API. Nothing is uploaded.
@@ -42,8 +43,9 @@ The [browser app](/app/) boots into a bundled demo. To watch your own session:
 - **Drag and drop** a transcript (any browser). A drop carries only what you
   dropped, and nothing in a transcript points at the session's other files, so
   drag a Claude Code `<uuid>.jsonl` **and** its `<uuid>/` folder together to get
-  subagents and workflows, or a Codex root `rollout-*.jsonl` together with its
-  subagents' rollouts. Drop the root alone and you get the main agent only;
+  subagents and workflows, a Codex root `rollout-*.jsonl` together with its
+  subagents' rollouts, or a pi or omp session's `<time>_<id>.jsonl` together with
+  the folder named after it. Drop the root alone and you get the main agent only;
   zoetrope will say so rather than pretending the session had no subagents.
 
 ## Launching (inside Herdr)
@@ -53,15 +55,16 @@ each one is. The plugin in `herdr-plugin/` asks it about the focused pane and
 launches `zoe` on that session, so nothing has to be discovered or named:
 
 ```bash
-herdr integration install claude          # and/or codex, so Herdr learns session ids
+herdr integration install claude          # and/or codex, pi, omp, so Herdr learns sessions
 herdr plugin install furkankly/zoetrope/herdr-plugin
 herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 ```
 
 Then `prefix+shift+z` in an agent pane opens the graph over it, following live,
-and closes it again. The session id comes from the agent's `SessionStart` hook,
-which is what `herdr integration install` adds, so a session that was already
-running when you installed it has to be started again before Herdr can name it.
+and closes it again. Herdr learns the session from what `herdr integration install`
+adds (a `SessionStart` hook for Claude Code and Codex, an extension for pi and omp),
+which reports it when the session begins, so a session that was already running
+when you installed it has to be started again before Herdr can name it.
 
 ## Keys
 

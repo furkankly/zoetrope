@@ -1,0 +1,23 @@
+{
+ "agent": "pi",
+ "summary": "pi-subagents: two fresh children in parallel, one failing a command, then a forked child",
+ "guards": {
+  "subagents": "a session file in the folder named after the root is one of its agents",
+  "parents": "each child's header parentSession names the root's file",
+  "fork": "a forked child's copy of the parent's conversation, dated before its header, is not its own work",
+  "endings": "no child is left running once the session ends"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "pi_packages": ["npm:pi-subagents@0.91.0"],
+ "timeout_s": 900,
+ "prompt": "This is a verification run of the subagent tool. Do exactly this, then stop:\n1. Call the subagent tool once, with async: false and tasks: [{\"agent\": \"scout\", \"task\": \"Read notes.txt with the read tool and reply with its first line. Do nothing else.\"}, {\"agent\": \"delegate\", \"task\": \"Run the shell command `cat missing.txt` once with bash. It fails; that is expected, do not retry it. Reply with the error.\"}].\n2. Call the subagent tool once more, with agent: \"oracle\", context: \"fork\", async: false, task: \"Reply in one sentence: was notes.txt read? Use no tools.\"\n3. Write done.txt containing ok.\nDo none of the children's work yourself. Then reply with one short sentence.",
+ "expect": {
+  "subagents": 3,
+  "forbid_statuses": ["running"],
+  "pending_max": 0,
+  "tools_min": 5,
+  "errors_min": 1
+ }
+}

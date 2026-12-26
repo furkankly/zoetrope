@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code 或 Codex 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:f79144d609e8 -->
+<!-- translated from guides/usage.md sha256:d82dadbc8a12 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -28,8 +28,9 @@ zoe inspect <file|id>        print the session tree and exit (no TUI)
 
 [浏览器应用](/zh-cn/app/)启动时会进入一个内置的演示。要观看你自己的会话：
 
-- **会话**（Chromium 内核浏览器）：点击**会话**，指向 `~/.claude/projects`（Claude Code）
-  或 `~/.codex/sessions`（Codex），选一个会话，然后实时跟随。zoetrope 会读取这个会话的每个文件，
+- **会话**（Chromium 内核浏览器）：点击**会话**，指向 `~/.claude/projects`（Claude Code）、
+  `~/.codex/sessions`（Codex）、`~/.pi/agent/sessions`（pi）或 `~/.omp/agent/sessions`（omp），
+  选一个会话，然后实时跟随。zoetrope 会读取这个会话的每个文件，
   再持续监视文件夹中的新动静，包括你选择之后才启动的 agent。
   这和原生应用的“跟随运行中的会话”是同一个流程，基于 File System Access API 实现。不会上传任何东西。
 - **会话**（其他浏览器）：同一个按钮会退回到文件夹选择器，所以浏览和回放在任何浏览器中都能用。
@@ -38,7 +39,8 @@ zoe inspect <file|id>        print the session tree and exit (no TUI)
   实时跟随需要 Chrome 或 Edge（或原生 TUI）。
 - **拖放**一份会话记录（任何浏览器）。拖放只带来你拖进去的东西，而会话记录中没有任何内容指向会话的其他文件，
   所以要把 Claude Code 的 `<uuid>.jsonl` **和**它的 `<uuid>/` 文件夹一起拖进来，才能得到子 agent 和工作流；
-  或者把 Codex 的根 `rollout-*.jsonl` 和它的子 agent 的 rollout 一起拖进来。
+  把 Codex 的根 `rollout-*.jsonl` 和它的子 agent 的 rollout 一起拖进来；
+  或者把 pi 或 omp 会话的 `<time>_<id>.jsonl` 和以它命名的文件夹一起拖进来。
   只拖入根文件，你只会得到主 agent；zoetrope 会明确说出来，而不是假装这个会话没有子 agent。
 
 ## 启动（Herdr 中）
@@ -48,13 +50,14 @@ zoe inspect <file|id>        print the session tree and exit (no TUI)
 所以不需要查找或指定任何东西：
 
 ```bash
-herdr integration install claude          # and/or codex, so Herdr learns session ids
+herdr integration install claude          # and/or codex, pi, omp, so Herdr learns sessions
 herdr plugin install furkankly/zoetrope/herdr-plugin
 herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 ```
 
 之后在 agent 窗格中按 `prefix+shift+z`，图就会覆盖在窗格上打开，实时跟随，再按一次就关闭。
-会话 id 来自 agent 的 `SessionStart` hook，也就是 `herdr integration install` 添加的那个，
+Herdr 通过 `herdr integration install` 添加的东西得知会话（Claude Code 和 Codex 是 `SessionStart` hook，
+pi 和 omp 是一个扩展），它在会话开始时报告会话，
 所以安装时已经在运行的会话需要重新启动一次，Herdr 才能叫出它的名字。
 
 ## 按键

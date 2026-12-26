@@ -2,13 +2,13 @@
 
 [Herdr](https://herdr.dev) runs coding agents in panes and knows which session
 each pane is running. This plugin asks it, then opens that session in `zoe` as
-a live flow graph, without you naming a file or an id. Claude Code and Codex
-panes both work.
+a live flow graph, without you naming a file or an id. Claude Code, Codex, pi
+and omp panes work; pi and omp need a zoe that reads them.
 
 ## Installation
 
 ```bash
-herdr integration install claude          # and/or: herdr integration install codex
+herdr integration install claude          # and/or: codex, pi, omp
 herdr plugin install furkankly/zoetrope/herdr-plugin
 herdr plugin action invoke setup-keys --plugin furkankly.zoetrope
 ```
