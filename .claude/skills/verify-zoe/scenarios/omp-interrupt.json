@@ -1,0 +1,30 @@
+{
+ "agent": "omp",
+ "summary": "omp's task tool: Escape (RPC abort) stops the main turn and leaves the background agent running, then quitting omp cuts the agent off mid-command",
+ "guards": {
+  "cut off": "an agent whose process ended mid-call, as omp's session_exit lists, shows stopped, not running",
+  "pending": "a call session_exit lists as pending is ended, not left running forever",
+  "escape": "omp's abort alone stops only the main turn: its background agents keep working"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "omp_args": [
+  "--thinking",
+  "low"
+ ],
+ "timeout_s": 600,
+ "turns": [
+  {
+   "say": "This is a verification run. Use the task tool exactly once to run one agent named Sleeper whose assignment is: run the shell command `sleep 90` once with bash, then reply with the word slept. Then wait for it with the wait tool. Do none of its work yourself and make no other tool call. Then reply with one short sentence.",
+   "abort_when_child_calls": "bash"
+  }
+ ],
+ "expect": {
+  "subagents": 1,
+  "statuses_min": {
+   "stopped": 1
+  },
+  "pending_max": 0
+ }
+}
