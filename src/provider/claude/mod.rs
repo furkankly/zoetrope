@@ -7,7 +7,8 @@
 //! report smuggled through a user message (or, absorbed mid-turn, through a
 //! `queued_command` attachment and nothing else), that `origin.kind` separates a human
 //! prompt from injected text, that a `meta.json` names a fork as interactive,
-//! and how to render each tool's input as a one-line summary.
+//! that `[Request interrupted by user]` in an agent's own file is its turn cut
+//! short, and how to render each tool's input as a one-line summary.
 //!
 //! What it deliberately does not say: `meta.stoppedByUser` is never emitted. The
 //! sidecar records the agent's *final* outcome but folds at its *first*
@@ -263,13 +264,23 @@ pub fn facts(source: &Source, entry: &Entry) -> Vec<Fact> {
             if is_main && let Some(text) = e.prompt_text() {
                 if let Some(tn) = parse_task_notification(text) {
                     out.extend(ended(tn, ts));
-                } else if e.is_human_prompt() {
+                } else if e.is_human_prompt() && !e.is_interrupt() {
                     out.push(Fact {
                         agent: Some(owner.clone()),
                         ts,
                         kind: FactKind::Prompt(text.to_string()),
                     });
                 }
+            }
+            // The user stopped this agent's turn. For a foreground subagent it
+            // lands just after its spawning call's error, so the ack reads as
+            // superseded and nothing else would say it stopped.
+            if e.is_interrupt() {
+                out.push(Fact {
+                    agent: Some(owner.clone()),
+                    ts,
+                    kind: FactKind::Interrupted,
+                });
             }
             // A missing `is_error` means success in this format (verified against
             // real data), so every result carries an outcome.

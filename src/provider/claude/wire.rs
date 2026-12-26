@@ -300,6 +300,29 @@ impl UserEntry {
         (!text.trim().is_empty()).then_some(text.as_str())
     }
 
+    /// Whether this is the line Claude Code writes into a transcript when the
+    /// user interrupts its turn: `[Request interrupted by user]`, or `… for
+    /// tool use` when a tool call was in flight. A text block, or a string,
+    /// with nothing else to mark it, so the text is the record.
+    pub fn is_interrupt(&self) -> bool {
+        let Some(msg) = &self.message else {
+            return false;
+        };
+        let is_marker = |t: &str| {
+            matches!(
+                t.trim(),
+                "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
+            )
+        };
+        match &msg.content {
+            Some(UserContent::Text(t)) => is_marker(t),
+            Some(UserContent::Blocks(blocks)) => {
+                matches!(blocks.as_slice(), [UserContentBlock::Text { text }] if is_marker(text))
+            }
+            None => false,
+        }
+    }
+
     /// Whether this is a genuine human-typed prompt (non-empty string content
     /// that a person authored), as opposed to system-injected main-thread user
     /// text. This is the single definition of "is a prompt" — the era spine, the
@@ -755,6 +778,26 @@ mod tests {
             };
             assert_eq!(e.workflow_launch(), None, "must not claim a launch: {line}");
         }
+    }
+
+    #[test]
+    fn the_interrupt_line_is_known_by_its_text() {
+        let user = |content: &str| {
+            let Entry::User(e) = parse_line(&format!(
+                r#"{{"type":"user","uuid":"u","parentUuid":null,"timestamp":"2026-12-26T00:38:22.187Z","message":{{"role":"user","content":{content}}}}}"#
+            ))
+            .unwrap() else {
+                panic!("a user entry")
+            };
+            e
+        };
+        assert!(
+            user(r#"[{"type":"text","text":"[Request interrupted by user for tool use]"}]"#)
+                .is_interrupt()
+        );
+        assert!(user(r#""[Request interrupted by user]""#).is_interrupt());
+        assert!(!user(r#""stop, I was interrupted by user feedback""#).is_interrupt());
+        assert!(!user(r#"[{"type":"text","text":"[Request interrupted by user]"},{"type":"text","text":"and more"}]"#).is_interrupt());
     }
 
     #[test]

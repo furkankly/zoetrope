@@ -1,0 +1,30 @@
+{
+ "agent": "claude",
+ "summary": "a foreground subagent interrupted mid-command, as Escape does, through the SDK's interrupt control request",
+ "guards": {
+  "interrupted": "a subagent cut short by the user shows stopped, not running and not done",
+  "pending": "the interrupted command is not left running"
+ },
+ "seed": {
+  "notes.txt": "one\ntwo\nthree\n"
+ },
+ "allowed_tools": "Bash Read Agent",
+ "timeout_s": 600,
+ "turns": [
+  {
+   "say": "This is a verification run. With the Agent tool, launch one agent in the foreground (not in the background): it runs the shell command `sleep 90` once with Bash, then replies with the word slept. Do none of its work yourself and make no other tool call. Then reply with one short sentence.",
+   "abort_when_child_calls": "Bash"
+  }
+ ],
+ "expect": {
+  "subagents": 1,
+  "statuses_min": {
+   "stopped": 1
+  },
+  "pending_max": 0
+ },
+ "captured": {
+  "agent_version": "2.1.352 (Claude Code)",
+  "on": "2026-12-26"
+ }
+}
