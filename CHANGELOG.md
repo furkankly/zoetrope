@@ -1,6 +1,6 @@
 <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope.svg" width="300" />
 
-[**zoetrope**](https://zoetrope.furkankly.dev): Watch a Claude Code or Codex session as a live flow graph, in your terminal — or your browser.
+[**zoetrope**](https://zoetrope.furkankly.dev): Watch a Claude Code, Codex or pi session as a live flow graph, in your terminal — or your browser.
 
 ## 0.2.0 - 2026-09-10
 

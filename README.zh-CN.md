@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:627ea313ce3e -->
+<!-- translated from README.md sha256:03762c03e3ab -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -7,7 +7,7 @@
 <h1 align="center">zoetrope</h1>
 
 <p align="center">
-  <em>把 Claude Code 或 Codex 会话画成实时流程图，在终端里看，也可以在浏览器里看。</em>
+  <em>把 Claude Code、Codex 或 pi 会话画成实时流程图，在终端里看，也可以在浏览器里看。</em>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/zoetrope.svg" alt="画成流程图的会话：主 agent 在上，下面是它启动的子 agent，底部是工具活动的时间线" width="620">
 </p>
 
-Claude Code 和 Codex 会为每个会话写一份记录（transcript）。zoetrope 读取这份记录，在终端里把会话画成一张图：
+Claude Code、Codex 和 pi 会为每个会话写一份记录（transcript）。zoetrope 读取这份记录，在终端里把会话画成一张图：
 主 agent、它启动的 agent，以及每个 agent 运行的工具，随会话进展实时更新。
 指向一个已经结束的会话，它会按会话自己的时间戳回放；指向一个正在运行的会话，它会实时跟随。
 它只读，任何数据都不会离开你的电脑。

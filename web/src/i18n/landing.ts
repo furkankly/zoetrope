@@ -9,19 +9,19 @@ const RATATUI = '<a href="https://ratatui.rs" target="_blank" rel="noopener">rat
 const RATZILLA = '<a href="https://github.com/ratatui/ratzilla" target="_blank" rel="noopener">ratzilla</a>';
 
 export const en = {
-  title: 'zoetrope — watch your Claude Code and Codex agents work',
+  title: 'zoetrope — watch your Claude Code, Codex and pi agents work',
   description:
-    'A terminal UI that visualizes Claude Code and Codex agent sessions as a live flow graph — replay a finished transcript or follow a running one. Zero network IO; nothing leaves your machine.',
+    'A terminal UI that visualizes Claude Code, Codex and pi agent sessions as a live flow graph — replay a finished transcript or follow a running one. Zero network IO; nothing leaves your machine.',
   navKeys: 'keys',
   navDocs: 'docs',
   cta: 'open app',
   artLabel: 'A zoetrope flow graph showing a main agent, its subagents, and their live tool activity.',
   heroTitle: 'watch your<br />agents <em>work.</em>',
   heroSub:
-    'Claude Code and Codex write a transcript for every session. zoetrope reads it and lays the session out as a graph: which agents ran, and what each one is doing. Watch a live session, or replay a finished one.',
+    'Claude Code, Codex and pi write a transcript for every session. zoetrope reads it and lays the session out as a graph: which agents ran, and what each one is doing. Watch a live session, or replay a finished one.',
   tryBrowser: '▸ try it in your browser',
   installTui: 'install the TUI',
-  fineprint: 'reads the transcripts Claude Code and Codex already write · runs fully local.',
+  fineprint: 'reads the transcripts Claude Code, Codex and pi already write · runs fully local.',
   treeTitle: 'the whole tree',
   treeBody: 'Every agent and the subagents it spawns, on one graph. See who kicked off what, and what each is running now.',
   toolsTitle: 'live tool activity',
@@ -57,19 +57,19 @@ export const en = {
 } satisfies Record<string, string | Plural>;
 
 export const zh: Copy<typeof en> = {
-  title: 'zoetrope：看着你的 Claude Code 和 Codex agent 工作',
+  title: 'zoetrope：看着你的 Claude Code、Codex 和 pi agent 工作',
   description:
-    '一个终端 UI，把 Claude Code 和 Codex 的 agent 会话画成实时流程图：回放已经结束的会话记录，或者跟随运行中的会话。零网络 IO，任何数据都不会离开你的电脑。',
+    '一个终端 UI，把 Claude Code、Codex 和 pi 的 agent 会话画成实时流程图：回放已经结束的会话记录，或者跟随运行中的会话。零网络 IO，任何数据都不会离开你的电脑。',
   navKeys: '按键',
   navDocs: '文档',
   cta: '打开应用',
   artLabel: '一张 zoetrope 流程图：主 agent、它的子 agent，以及它们实时的工具活动。',
   heroTitle: '看着你的<br />agent <em>工作。</em>',
   heroSub:
-    'Claude Code 和 Codex 会为每个会话写一份记录。zoetrope 读取这份记录，把会话铺开成一张图：运行了哪些 agent，每个 agent 正在做什么。可以实时观看会话，也可以回放已经结束的会话。',
+    'Claude Code、Codex 和 pi 会为每个会话写一份记录。zoetrope 读取这份记录，把会话铺开成一张图：运行了哪些 agent，每个 agent 正在做什么。可以实时观看会话，也可以回放已经结束的会话。',
   tryBrowser: '▸ 在浏览器里试试',
   installTui: '安装终端 UI',
-  fineprint: '读取 Claude Code 和 Codex 本来就会写下的会话记录 · 完全在本地运行。',
+  fineprint: '读取 Claude Code、Codex 和 pi 本来就会写下的会话记录 · 完全在本地运行。',
   treeTitle: '完整的树',
   treeBody: '每个 agent 和它启动的子 agent，都在一张图上。看清谁启动了什么，以及每个 agent 当前运行中的工作。',
   toolsTitle: '实时的工具活动',

@@ -246,7 +246,7 @@ const card = {
                   lineHeight: 1.5,
                 },
                 children: [
-                  { type: "div", props: { children: "claude code and codex sessions" } },
+                  { type: "div", props: { children: "claude code, codex and pi sessions" } },
                   { type: "div", props: { children: "as a live flow graph" } },
                 ],
               },
