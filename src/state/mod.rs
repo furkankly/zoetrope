@@ -17,10 +17,14 @@ pub(crate) mod timeline;
 
 // `App`'s public fields, nameable from outside without exposing the module
 // layout they live in.
+#[doc(hidden)]
 pub use self::graph::AgentFlow;
 pub use self::info::SessionInfo;
+#[doc(hidden)]
 pub use self::split::Split;
+#[doc(hidden)]
 pub use self::timeline::Timeline;
+#[doc(hidden)]
 pub use crate::ui::chips::ChipTray;
 
 use self::session::SessionModel;
@@ -30,6 +34,7 @@ use crate::theme::{Backdrop, Theme};
 
 /// Whether the app is watching a live session or replaying a finished one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Mode {
     /// Live mode: tail the latest session for a cwd.
     Live,
@@ -43,6 +48,7 @@ pub enum Mode {
 /// [`Manual`](Camera::Manual) from any mode, and the camera keys are the only
 /// way back out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Camera {
     /// Auto-frame everything: re-fits on structural change, pulling back as
     /// the graph grows (default).
@@ -55,6 +61,7 @@ pub enum Camera {
 
 /// The zoom floor centering engages at (Follow tracking and click-to-center)
 /// — cards must be readable.
+#[doc(hidden)]
 pub const FOLLOW_ZOOM: f64 = 1.0;
 
 /// Breathing room (terminal cells, per side) kept around a centered card when
@@ -65,6 +72,7 @@ const NODE_FIT_PAD: f64 = 2.0;
 /// property of the file (completion is unknowable); it's "following the edge
 /// while it still grows."
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Transport {
     /// Following the edge and appends are arriving right now.
     Live,
@@ -95,6 +103,7 @@ const GLIDE_SNAP_EPS: f64 = 0.5;
 /// byte-exact with `center_on(target)` regardless of zoom — the destination is
 /// captured by probing `center_on` once when the glide starts.
 #[derive(Debug, Clone, Copy)]
+#[doc(hidden)]
 pub struct CameraGlide {
     pub(crate) from: (f64, f64),
     pub(crate) to: (f64, f64),
@@ -149,9 +158,9 @@ struct Snapshot {
 
 /// The central application state, owned by the single UI task.
 ///
-/// Its fields are public for the two frontends that drive it, this crate's own
-/// [`tui`](crate::tui) loop and the browser crate. They are frontend plumbing
-/// rather than an interface to build on, and carry no stability promise.
+/// Its fields are public for the two frontends that drive it, this crate's
+/// terminal loop (`tui`) and the browser crate.
+#[doc(hidden)]
 pub struct App {
     /// The rendered flow graph (agent cards + step edges).
     pub flow: AgentFlow,
@@ -1261,6 +1270,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "native")]
     fn user_pan_cancels_glide() {
         let mut app = App::new("s".into(), Mode::Live);
         app.camera = Camera::Follow;

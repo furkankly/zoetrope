@@ -25,6 +25,7 @@ mod zh_hans;
 
 /// The languages the UI speaks. English is the default and the fallback.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Locale {
     #[default]
     En,
@@ -35,7 +36,7 @@ pub enum Locale {
 
 impl Locale {
     /// Every language, in the order `L` cycles through them.
-    pub const ALL: [Locale; 2] = [Locale::En, Locale::ZhHans];
+    pub const ALL: &'static [Locale] = &[Locale::En, Locale::ZhHans];
 
     /// The table of words for this language.
     pub fn strs(self) -> &'static Strs {
@@ -111,6 +112,7 @@ macro_rules! strs {
         with_values { $( $(#[$fm:meta])* $func:ident: $ty:ty, )* }
     ) => {
         /// Every word the terminal UI draws, in one language.
+        #[non_exhaustive]
         pub struct Strs {
             $( $(#[$wm])* pub $word: &'static str, )*
             $( $(#[$fm])* pub $func: $ty, )*
@@ -367,7 +369,7 @@ mod tests {
 
     #[test]
     fn every_tag_reads_back_as_its_language() {
-        for locale in Locale::ALL {
+        for &locale in Locale::ALL {
             assert_eq!(Locale::from_tag(locale.tag()), Some(locale));
         }
     }
@@ -385,7 +387,7 @@ mod tests {
 
     #[test]
     fn every_word_is_written() {
-        for locale in Locale::ALL {
+        for &locale in Locale::ALL {
             for (name, word) in locale.strs().words() {
                 assert!(!word.trim().is_empty(), "{locale:?}.{name} is empty");
             }
@@ -558,7 +560,7 @@ mod tests {
 
     #[test]
     fn every_language_names_every_session_label() {
-        for locale in Locale::ALL.into_iter().filter(|&l| l != Locale::En) {
+        for &locale in Locale::ALL.iter().filter(|&&l| l != Locale::En) {
             for label in SESSION_LABELS {
                 assert!(
                     (locale.strs().session_label)(label).is_some(),

@@ -77,6 +77,29 @@ Adding a provider is one directory and no decisions: `src/provider/mod.rs`
 spells out the three files, the primitives, where fixtures go, and the one
 test to pass.
 
+The same seam, seen from outside the crate: **what grows as formats arrive is
+`#[non_exhaustive]`, so growing breaks no one.** The enums `Provider`,
+`FactKind`, `FileRole`, `ReadMode`, `OpenError`, `LogKind` and `LogText`, plus
+`Locale`, `Theme` and `ThemeChoice`, which grow by request. The structs another
+crate could otherwise build whole, so that a new field would break it: `Fact`,
+`Statement`, `SessionFile`, `Scope`, `SessionInfo`, `ToolCallInfo` and the
+model's other records, the UI's word table, and `FactKind`'s variants that carry
+fields. Their `ALL` lists are slices for the same reason. The mark reaches only
+other crates, so every `match` and literal inside this one stays checked and the
+compiler still lists each site a new variant must touch. So behaviour that
+differs by variant is a method here (`Provider::name`, `Locale::next`), never a
+`match` in `src/main.rs` or `web/wasm/`. Sets closed by what they mean stay
+exhaustive, so a match over them stays checked: `AgentStatus`, `AgentKind`,
+`Outcome`, `ToolState`, `Backdrop`, `Target`.
+
+The promise covers the facts, the providers, the session model with its
+metadata and report, `tailer::read_session`, the languages and the themes'
+names. The frontends' plumbing (`App` and its state, `ui`, the tailer's task and
+events, `tui`, `autopilot`) is public only because the binary and the browser
+crate are separate crates, and `#[doc(hidden)]`, which also keeps it out of
+semver checks. It may change in any release, and it may expose its
+dependencies' types, which the promised part does not.
+
 ---
 
 ## 1. The two ground rules

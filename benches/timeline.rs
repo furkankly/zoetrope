@@ -18,7 +18,7 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use common::{Session, Spec};
-use zoetrope::provider::{FileRole, Provider, ReadMode, SessionFile};
+use zoetrope::provider::Provider;
 use zoetrope::state::session::SessionModel;
 use zoetrope::state::{App, Mode};
 use zoetrope::tailer::{ReplayItem, UiEvent};
@@ -27,15 +27,11 @@ use zoetrope::tailer::{ReplayItem, UiEvent};
 /// the file is, then ask its provider. Reading through `Stream` rather than the
 /// wire parser is what production does, and keeps the bench on the public API.
 fn root_stream() -> zoetrope::provider::Stream {
-    Provider::Claude.stream_for(&SessionFile {
-        provider: Provider::Claude,
-        path: std::path::PathBuf::from("bench.jsonl"),
-        session: "bench".to_string(),
-        role: FileRole::Root,
-        read: ReadMode::Tail,
-        project_key: "bench".to_string(),
-        modified: std::time::SystemTime::UNIX_EPOCH,
-    })
+    let path = std::path::Path::new("00000000-0000-0000-0000-000000000000.jsonl");
+    let file = Provider::Claude
+        .session_file_from(path, "")
+        .expect("a session id names a Claude Code root");
+    Provider::Claude.stream_for(&file)
 }
 
 /// The scales every group runs over.

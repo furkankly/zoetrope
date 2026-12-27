@@ -11,6 +11,7 @@ use crate::fact::{Fact, FactKind};
 
 /// Session-level metadata that carries no timestamp and isn't activity.
 #[derive(Debug, Default, Clone)]
+#[non_exhaustive]
 pub struct SessionInfo {
     /// Header title. Session identity, not an event.
     pub title: Option<String>,

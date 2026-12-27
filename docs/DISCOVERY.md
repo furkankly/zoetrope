@@ -61,7 +61,8 @@ pub struct Session {
 }
 
 /// One per-file parser. `push` is the whole reading contract.
-pub enum Stream { Claude(claude::Stream), Codex(codex::Stream), Pi(Box<pi::Stream>) } // pi's and omp's files
+pub struct Stream(Parser);
+enum Parser { Claude(claude::Stream), Codex(codex::Stream), Pi(Box<pi::Stream>) } // private; pi's and omp's files
 impl Stream {
     pub fn push(&mut self, line: &str) -> Option<Statement>;
 }

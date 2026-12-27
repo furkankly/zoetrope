@@ -30,6 +30,7 @@ pub enum Backdrop {
 
 /// A theme zoe draws in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Theme {
     /// Light text on dark, with a gold accent: the original look.
     #[default]
@@ -86,7 +87,7 @@ impl Theme {
     }
 
     /// The eight colours every surface draws from.
-    pub const fn palette(self) -> Palette {
+    pub(crate) const fn palette(self) -> Palette {
         match self {
             // rataflow's dark palette, its accent gold: selection, done marks,
             // the play badge. Green stays "alive" and red "failed".
@@ -147,7 +148,7 @@ impl Theme {
     /// background colour, which the scheme picked to read against its own
     /// base colours. Plain's fill is the default text colour, so its badges
     /// are plain reverse video.
-    pub fn badge(self, fill: Color) -> Style {
+    pub(crate) fn badge(self, fill: Color) -> Style {
         match self {
             Self::Terminal | Self::Plain => Style::default()
                 .fg(fill)
@@ -171,7 +172,7 @@ impl Theme {
     /// white and would fade out. Terminal takes the scheme's nearest base
     /// colour; there is no orange among them, so Claude's is bright red.
     /// Plain has the glyph alone, which tells the agents apart.
-    pub const fn spawn_mark(self, provider: Option<Provider>) -> (&'static str, Color) {
+    pub(crate) const fn spawn_mark(self, provider: Option<Provider>) -> (&'static str, Color) {
         let (glyph, on_dark, on_light, base) = match provider {
             Some(Provider::Claude) => ("❋ ", 173, 166, Color::LightRed),
             Some(Provider::Codex) => ("❂ ", 36, 30, Color::Cyan),
@@ -196,7 +197,7 @@ impl Theme {
     /// light one, which is why `terminal` asks the terminal's `backdrop` too.
     /// Plain has no fill to give, so its box doesn't show; the nodes, drawn
     /// as glyphs, still do.
-    pub const fn minimap_viewport(self, backdrop: Backdrop) -> Option<Color> {
+    pub(crate) const fn minimap_viewport(self, backdrop: Backdrop) -> Option<Color> {
         match (self, backdrop) {
             (Self::Terminal, Backdrop::Dark) => Some(Color::Black),
             (Self::Terminal, Backdrop::Light) => Some(Color::White),
@@ -208,6 +209,7 @@ impl Theme {
     /// (the browser's padding strip): the xterm value of `palette().canvas_bg`.
     /// `terminal` and `plain` are never drawn in the browser and answer with
     /// dark's.
+    #[doc(hidden)]
     pub const fn canvas_rgb(self) -> [u8; 3] {
         match self {
             Self::Dark | Self::Terminal | Self::Plain => [0x12, 0x12, 0x12], // 233
@@ -221,6 +223,7 @@ const INK: Color = Color::Indexed(233);
 
 /// What the user asked to start with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ThemeChoice {
     /// Dark or light, after the terminal's background; dark when it can't be
     /// seen.

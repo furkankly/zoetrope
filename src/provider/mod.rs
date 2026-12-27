@@ -27,7 +27,7 @@
 //! > A provider states what a file is. The core decides what a session is.
 //!
 //! A provider answers questions about single paths in its own layout
-//! ([`SessionFile`]); [`assemble`] builds sessions out of the answers, and
+//! ([`SessionFile`]); `assemble` builds sessions out of the answers, and
 //! [`open`] and [`sweep`] are written once over that. A provider never
 //! assembles a session, resolves an id, diffs a rescan, or tails.
 //!
@@ -87,6 +87,7 @@ pub(crate) mod harness;
 /// arrive by pull request, and an exhaustive `match` makes the compiler list
 /// every site a new one must touch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Provider {
     Claude,
     Codex,
@@ -97,7 +98,7 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [
+    pub const ALL: &'static [Provider] = &[
         Provider::Claude,
         Provider::Codex,
         Provider::Pi,
@@ -122,7 +123,8 @@ impl Provider {
     /// The reverse of [`name`](Self::name), for `--provider`.
     pub fn parse(name: &str) -> Option<Provider> {
         Provider::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|p| p.name().eq_ignore_ascii_case(name))
     }
 }
@@ -134,7 +136,12 @@ impl Provider {
 /// One per-file parser, whichever format wrote the file. `push` is the whole
 /// reading contract a feeder needs.
 #[derive(Debug, Clone)]
-pub enum Stream {
+pub struct Stream(Parser);
+
+/// The format's own parser. Private, so a new provider adds a variant here
+/// and nothing public changes.
+#[derive(Debug, Clone)]
+enum Parser {
     Claude(claude::Stream),
     Codex(codex::Stream),
     Pi(Box<pi::Stream>),
@@ -144,10 +151,10 @@ impl Stream {
     /// Parse one line and state what it says. `None` for a blank or
     /// unparsable line, or one that states nothing.
     pub fn push(&mut self, line: &str) -> Option<Statement> {
-        match self {
-            Stream::Claude(s) => s.push(line),
-            Stream::Codex(s) => s.push(line),
-            Stream::Pi(s) => s.push(line),
+        match &mut self.0 {
+            Parser::Claude(s) => s.push(line),
+            Parser::Codex(s) => s.push(line),
+            Parser::Pi(s) => s.push(line),
         }
     }
 }
@@ -196,6 +203,7 @@ pub fn provider_of(head: &str) -> Option<Provider> {
 
 /// What a provider states about one path: the input-side analogue of a fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionFile {
     pub provider: Provider,
     pub path: PathBuf,
@@ -204,12 +212,13 @@ pub struct SessionFile {
     pub session: String,
     pub role: FileRole,
     pub read: ReadMode,
-    /// Compared with [`Provider::project_key`], never with a path.
+    /// Compared with `Provider::project_key`, never with a path.
     pub project_key: String,
     pub modified: SystemTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FileRole {
     /// The session's own transcript: the file that names the session, and
     /// where finding the rest of it starts.
@@ -228,6 +237,7 @@ pub enum FileRole {
 
 /// How a file is read: line by line as it grows, or whole, once it parses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReadMode {
     Tail,
     Whole,
@@ -288,6 +298,7 @@ impl Session {
 
 /// Which sessions a [`sweep`] is for.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Scope {
     /// Only sessions of this project (a working directory).
     pub project: Option<PathBuf>,
@@ -397,7 +408,7 @@ impl std::error::Error for OpenError {}
 impl Provider {
     /// Every path that could be a session file, across this provider's roots.
     /// A provider prunes by `scope` where its layout lets it.
-    pub fn all_paths(self, scope: &Scope) -> Vec<PathBuf> {
+    pub(crate) fn all_paths(self, scope: &Scope) -> Vec<PathBuf> {
         match self {
             Provider::Claude => claude::discovery::all_paths(scope),
             Provider::Codex => codex::discovery::all_paths(scope),
@@ -417,7 +428,7 @@ impl Provider {
     }
 
     /// What is this file? Which session, which role, which project.
-    pub fn session_file(self, path: &Path) -> Option<SessionFile> {
+    pub(crate) fn session_file(self, path: &Path) -> Option<SessionFile> {
         match self {
             Provider::Claude => claude::discovery::session_file(path),
             Provider::Codex => codex::discovery::session_file(path),
@@ -430,7 +441,7 @@ impl Provider {
     /// Where the rest of this file's session can be, root included when
     /// `file` is not it. May over-include; [`session_file`](Self::session_file)
     /// sorts the answers out.
-    pub fn related_paths(self, file: &SessionFile) -> Vec<PathBuf> {
+    pub(crate) fn related_paths(self, file: &SessionFile) -> Vec<PathBuf> {
         match self {
             Provider::Claude => claude::discovery::related_paths(file),
             Provider::Codex => codex::discovery::related_paths(file),
@@ -439,7 +450,7 @@ impl Provider {
     }
 
     /// How this provider names the project at a working directory.
-    pub fn project_key(self, cwd: &Path) -> String {
+    pub(crate) fn project_key(self, cwd: &Path) -> String {
         match self {
             Provider::Claude => claude::discovery::project_key(cwd),
             Provider::Codex => codex::discovery::project_key(cwd),
@@ -447,7 +458,7 @@ impl Provider {
         }
     }
 
-    /// [`session_file`](Self::session_file) without a filesystem: the path a
+    /// `session_file` without a filesystem: the path a
     /// file came with and its text from the start, as much as is at hand. A
     /// Claude file is classified by its path, a Codex file by its first line,
     /// a pi or omp file by its header (after omp's title line). The
@@ -487,16 +498,18 @@ impl Provider {
     /// A parser for one of this provider's tailed files.
     pub fn stream_for(self, file: &SessionFile) -> Stream {
         match self {
-            Provider::Claude => Stream::Claude(claude::discovery::stream_for(file)),
-            Provider::Codex => Stream::Codex(codex::Stream::new()),
-            Provider::Pi | Provider::Omp => Stream::Pi(Box::new(pi::Stream::for_file(file))),
+            Provider::Claude => Stream(Parser::Claude(claude::discovery::stream_for(file))),
+            Provider::Codex => Stream(Parser::Codex(codex::Stream::new())),
+            Provider::Pi | Provider::Omp => {
+                Stream(Parser::Pi(Box::new(pi::Stream::for_file(file))))
+            }
         }
     }
 
     /// What one of this provider's whole-read sidecars states, once its text
     /// parses. `None` while it does not (a mid-write read) or if the provider
     /// has no such files.
-    pub fn sidecar(self, file: &SessionFile, text: &str) -> Option<Statement> {
+    pub(crate) fn sidecar(self, file: &SessionFile, text: &str) -> Option<Statement> {
         match self {
             Provider::Claude => claude::discovery::sidecar(file, text),
             Provider::Codex | Provider::Pi | Provider::Omp => None,
@@ -510,7 +523,7 @@ impl Provider {
 
 /// Group files into sessions, by provider, store and session id. A group
 /// without a root file is not a session and is dropped. Newest first.
-pub fn assemble(files: Vec<SessionFile>) -> Vec<Session> {
+pub(crate) fn assemble(files: Vec<SessionFile>) -> Vec<Session> {
     use std::collections::BTreeMap;
     let mut groups: BTreeMap<(Provider, PathBuf, String), Vec<SessionFile>> = BTreeMap::new();
     for f in files {
@@ -554,7 +567,7 @@ pub fn assemble(files: Vec<SessionFile>) -> Vec<Session> {
 /// first. `only` restricts to one provider.
 pub fn sweep(scope: &Scope, only: Option<Provider>) -> Vec<Session> {
     let mut files = Vec::new();
-    for p in Provider::ALL {
+    for &p in Provider::ALL {
         if only.is_some_and(|o| o != p) {
             continue;
         }
@@ -590,7 +603,8 @@ pub fn open(target: &Target, only: Option<Provider>) -> Result<Session, OpenErro
             }
             .or_else(|| {
                 Provider::ALL
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .find(|p| p.session_file(path).is_some())
             })
             .ok_or_else(|| OpenError::Unrecognized(path.clone()))?;
