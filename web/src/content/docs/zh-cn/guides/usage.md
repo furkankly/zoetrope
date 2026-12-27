@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code、Codex 或 pi 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:2d91762f37f0 -->
+<!-- translated from guides/usage.md sha256:5947fdf7abe9 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -18,6 +18,7 @@ zoe <id>                     replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    open a recording at its live edge instead
 zoe <file.jsonl> --speed N   playback speed multiplier (default 8.0)
 zoe --provider codex ...     force the format instead of detecting it from the file
+zoe --theme light ...        auto (default), dark, light or terminal
 zoe inspect <file|id>        print the session tree and exit (no TUI)
 ```
 
@@ -89,6 +90,7 @@ pi 和 omp 是一个扩展），它在会话开始时报告会话，
 | <kbd>i</kbd> | 会话信息浮层 |
 | <kbd>?</kbd> | 帮助浮层 |
 | <kbd>L</kbd> | 下一种语言（English、简体中文） |
+| <kbd>t</kbd> | 下一个主题（dark、light、terminal） |
 | <kbd>esc</kbd> | 关闭浮层 / 取消选择 |
 | <kbd>q</kbd> / <kbd>ctrl-c</kbd> | 退出（原生） |
 
@@ -101,6 +103,18 @@ pi 和 omp 是一个扩展），它在会话开始时报告会话，
 每种语言各有一个页面：英文版 [`/app`](/app/)，中文版 [`/zh-cn/app`](/zh-cn/app/)。
 在两个应用中，运行时都可以按 <kbd>L</kbd> 切换；在浏览器中，图周围的页面会随之切换，
 地址也会换成那种语言的页面。命令和 `zoe inspect` 保持英文。
+
+### 主题
+
+原生应用启动时会按终端选择深色或浅色。`--theme`（或 `ZOE_THEME`）可以指定主题，运行时按 <kbd>t</kbd> 切换：
+
+- `dark` 和 `light` 是 zoe 自己的颜色，在任何终端里看起来都一样。
+- `terminal` 和终端里的其他内容保持一致：使用终端的背景（包括背景图片或半透明）、文字颜色，
+  并用配色方案里的黄、绿、红、灰来画 zoe 的强调色和边框，所以 Dracula 下就是 Dracula 风格的 zoe。
+
+设置了 `NO_COLOR` 时，zoe 不使用颜色，除非 `--theme` 或 `ZOE_THEME` 指定了主题。
+
+浏览器应用以深色启动，在 `dark` 和 `light` 之间切换。
 
 ### 用鼠标
 

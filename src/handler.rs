@@ -162,6 +162,12 @@ fn handle_key(key: &KeyEvent, app: &mut App) -> bool {
             return false;
         }
 
+        // The other theme.
+        KeyCode::Char('t') => {
+            app.cycle_theme();
+            return false;
+        }
+
         // Close the help overlay, else the detail panel (clear selection).
         // Without this there is no way out of the panel: pane-clicks
         // deliberately don't deselect (drag-friendly) and the whitelist

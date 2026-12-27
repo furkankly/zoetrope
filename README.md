@@ -124,6 +124,7 @@ zoe <id>                     # replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    # open a recording at its live edge
 zoe <file.jsonl> --speed N   # playback speed (default 8.0)
 zoe --provider codex ...     # one agent only: skip detection for a file, search only it for an id or dir
+zoe --theme light ...        # auto (default), dark, light or terminal
 zoe inspect <file|id>        # print the session tree and exit (no TUI)
 ```
 
@@ -161,6 +162,20 @@ zoe speaks English and Simplified Chinese. It starts in your system's language,
 `ZOE_LANG=zh` (or `en`) picks one for zoe alone, and `L` switches while it runs, in
 the browser app too. This README has a
 [Chinese translation](https://github.com/furkankly/zoetrope/blob/main/README.zh-CN.md).
+
+### Themes
+
+zoe starts dark or light to match your terminal. `--theme` (or `ZOE_THEME`) picks
+one, and `t` switches while it runs:
+
+- `dark` and `light` are zoe's own colours and look the same in every terminal.
+- `terminal` looks like the rest of your terminal: its background, a background
+  image or translucency included, its text colour, and your colour scheme's
+  yellow, green, red and grey for zoe's accents and borders, so Dracula gets a
+  Dracula zoe.
+
+With `NO_COLOR` set, zoe draws without colour, unless `--theme` or `ZOE_THEME`
+names a theme.
 
 The same engine also runs [in the browser](https://zoetrope.furkankly.dev/app),
 compiled to WebAssembly via [ratzilla](https://github.com/ratatui/ratzilla). Open a
@@ -228,6 +243,7 @@ bar to seek · `?` for everything else.
 | `i` | session info overlay |
 | `?` | help overlay |
 | `L` | next language (English, 简体中文) |
+| `t` | next theme (dark, light, terminal) |
 | `esc` | close an overlay / clear the selection |
 | `q` / `ctrl-c` | quit |
 

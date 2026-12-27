@@ -17,6 +17,7 @@ zoe <id>                     replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    open a recording at its live edge instead
 zoe <file.jsonl> --speed N   playback speed multiplier (default 8.0)
 zoe --provider codex ...     force the format instead of detecting it from the file
+zoe --theme light ...        auto (default), dark, light or terminal
 zoe inspect <file|id>        print the session tree and exit (no TUI)
 ```
 
@@ -98,6 +99,7 @@ when you installed it has to be started again before Herdr can name it.
 | <kbd>i</kbd> | session info overlay |
 | <kbd>?</kbd> | help overlay |
 | <kbd>L</kbd> | next language (English, 简体中文) |
+| <kbd>t</kbd> | next theme (dark, light, terminal) |
 | <kbd>esc</kbd> | close an overlay / clear the selection |
 | <kbd>q</kbd> / <kbd>ctrl-c</kbd> | quit (native) |
 
@@ -113,6 +115,22 @@ language, like the rest of this site: [`/app`](/app/) in English and
 [`/zh-cn/app`](/zh-cn/app/) in Chinese. In either app, <kbd>L</kbd> switches while
 it runs; in the browser the page around the graph follows, and the address moves to
 that language's page. The commands and `zoe inspect` stay in English.
+
+### Themes
+
+The native app starts dark or light to match the terminal. `--theme` (or
+`ZOE_THEME`) picks one, and <kbd>t</kbd> switches while it runs:
+
+- `dark` and `light` are zoe's own colours and look the same in every terminal.
+- `terminal` looks like the rest of your terminal: its background, a background
+  image or translucency included, its text colour, and your colour scheme's
+  yellow, green, red and grey for zoe's accents and borders, so Dracula gets a
+  Dracula zoe.
+
+With `NO_COLOR` set, zoe draws without colour, unless `--theme` or `ZOE_THEME`
+names a theme.
+
+The browser app starts dark and switches between `dark` and `light`.
 
 ### With a mouse
 

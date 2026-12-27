@@ -32,6 +32,7 @@ pub mod i18n;
 pub mod provider;
 pub mod state;
 pub mod tailer;
+pub mod theme;
 pub mod ui;
 
 // The native frontend: terminal loop + crossterm input.

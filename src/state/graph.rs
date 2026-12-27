@@ -7,7 +7,6 @@
 //! survives because node ids are stable and we never clear-and-re-add.
 
 use rataflow::{Edge, Flow, Handle, HandlePosition, Node, Reconnectable, Sugiyama, Theme};
-use ratatui::style::Color;
 
 use super::session::{AgentInfo, AgentKind, AgentStatus, SessionModel};
 use crate::i18n::Locale;
@@ -23,15 +22,11 @@ pub type AgentFlow = Flow<AgentNode, AgentEdge>;
 /// Config: `with_deselect_on_pane_click(false)`, `deselect_on_drag = false`
 /// (detail panel persists), `with_min_zoom(0.1)` (Sugiyama trees outgrow the
 /// default fit-view limit). Hidden source/target handles for a clean look.
-pub fn new_flow() -> AgentFlow {
-    // zoetrope identity palette: stock dark base, but `accent` becomes GOLD —
-    // selection highlights, done medals, the REPLAY badge. Green stays
-    // exclusively "alive" (status), red "failed". Every surface resolves from
-    // flow.theme, so this one assignment brands the whole app.
-    let mut palette = Theme::Dark.palette();
-    palette.accent = Color::Indexed(178);
+pub fn new_flow(theme: crate::theme::Theme) -> AgentFlow {
+    // Every surface resolves from flow.theme, so this one assignment colours
+    // the whole app; `App::set_theme` swaps it later.
     let mut flow = Flow::new()
-        .with_theme(Theme::Custom(palette))
+        .with_theme(Theme::Custom(theme.palette()))
         .with_deselect_on_pane_click(false)
         // We drive the camera on selection ourselves (a center-glide via
         // `pending_center`), so suppress the library's instant ensure-visible pan
@@ -278,7 +273,7 @@ mod tests {
     #[test]
     fn sync_creates_nodes_and_edge() {
         let model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         let structural = sync(&mut flow, &model, Locale::En, true);
         assert!(structural);
         assert!(flow.node_content_mut("main").is_some());
@@ -290,7 +285,7 @@ mod tests {
     #[test]
     fn sync_idempotent() {
         let model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         let first = sync(&mut flow, &model, Locale::En, true);
         assert!(first);
         let node_count = flow.nodes().count();
@@ -306,7 +301,7 @@ mod tests {
     #[test]
     fn sync_preserves_selection() {
         let model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         sync(&mut flow, &model, Locale::En, true);
         flow.select_node("abc123");
         assert_eq!(
@@ -329,7 +324,7 @@ mod tests {
     #[test]
     fn edge_animation_follows_status() {
         let mut model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         sync(&mut flow, &model, Locale::En, true);
         // Running subagent -> animated edge.
         let edge_id = edge_id("abc123");
@@ -362,7 +357,7 @@ mod tests {
         use rataflow::Reconnectable;
 
         let model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         sync(&mut flow, &model, Locale::En, true);
 
         for node in flow.nodes() {
@@ -381,7 +376,7 @@ mod tests {
     #[test]
     fn manual_mode_local_placement_moves_nothing_existing() {
         let mut model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         // Initial layout (camera engaged).
         sync(&mut flow, &model, Locale::En, true);
         let main_pos = flow.node("main").unwrap().position;
@@ -414,7 +409,7 @@ mod tests {
         use ratatui::widgets::Widget;
 
         let model = model_with_subagent();
-        let mut flow = new_flow();
+        let mut flow = new_flow(crate::theme::Theme::Dark);
         sync(&mut flow, &model, Locale::En, true);
         flow.request_fit_view();
 

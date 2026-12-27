@@ -48,6 +48,7 @@ native = [
   "dep:crossterm",
   "dep:futures",
   "dep:anyhow",
+  "dep:terminal-colorsaurus",
   "ratatui/crossterm",
   "rataflow/crossterm",
 ]
@@ -94,6 +95,9 @@ tokio = { version = "1", features = [
 ], optional = true }
 futures = { version = "0.3", optional = true }
 anyhow = { version = "1", optional = true }
+# Asks the terminal for its background (OSC 11) so `auto` can start light or
+# dark. Native only: the browser reads `prefers-color-scheme` instead.
+terminal-colorsaurus = { version = "1.0.3", optional = true }
 # Persistent collections: cloning a `SessionModel` shares structure instead of
 # copying it, which is what makes a snapshot ladder rung O(1).
 imbl = "7.0.1"
