@@ -20,7 +20,8 @@
 //! ([`TailRequest`] / [`UiEvent`]); `bytes` is the
 //! pure incremental reader, `live` the live poll loop, `replay` the up-front
 //! assembly. Both feeders converge on `live::tail_loop` so every session keeps
-//! tailing.
+//! tailing. `read_session` is the up-front read on its own, folded, for a
+//! caller that wants the whole session at once.
 
 #[cfg(feature = "native")]
 use std::path::PathBuf;
@@ -56,6 +57,8 @@ mod replay;
 use live::run_live;
 #[cfg(feature = "native")]
 use replay::run_replay;
+#[cfg(feature = "native")]
+pub use replay::{SessionRead, read_session};
 
 /// Requests the UI sends to the tailer task.
 ///

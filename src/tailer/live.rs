@@ -544,7 +544,8 @@ mod tests {
         );
 
         let session = open(&Target::Path(main.clone()), None).unwrap();
-        let (items, _info, seed) = crate::tailer::replay::build_replay(&session);
+        let crate::tailer::replay::Built { items, seed, .. } =
+            crate::tailer::replay::build_replay(&session);
         assert_eq!(items.len(), 2);
 
         // A line lands AFTER the bulk snapshot but BEFORE tailing starts — the
@@ -603,7 +604,8 @@ mod tests {
 
         let session = open(&Target::Path(root.clone()), None).unwrap();
         assert_eq!(session.provider, Provider::Codex);
-        let (items, _info, seed) = crate::tailer::replay::build_replay(&session);
+        let crate::tailer::replay::Built { items, seed, .. } =
+            crate::tailer::replay::build_replay(&session);
         assert!(!items.is_empty());
 
         // A line lands after the bulk parse: a message by the root thread.
@@ -686,7 +688,8 @@ mod tests {
         // Replayed: the tail adopts the bulk parse and has nothing to add.
         let session = open(&Target::Path(root_zst.clone()), None).unwrap();
         assert_eq!(session.files.len(), plain.len() - 1);
-        let (items, _info, seed) = crate::tailer::replay::build_replay(&session);
+        let crate::tailer::replay::Built { items, seed, .. } =
+            crate::tailer::replay::build_replay(&session);
         assert!(!items.is_empty());
         let mut live = LiveSession::new(session, None, None);
         live.seed(seed);

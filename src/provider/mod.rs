@@ -12,8 +12,8 @@
 //!   [`Stream`] whose `push(line)` yields a [`Statement`], and a few primitives
 //!   about its own files (below).
 //! - **Feeder**: one per way of getting bytes. The live tailer (polls files),
-//!   the replay assembler (reads files up front), `inspect` (reads and prints),
-//!   the browser's append (bytes from JS). Bytes in, a provider's stream in the
+//!   the replay assembler (reads files up front, and reads a whole session at
+//!   once for `inspect`), the browser's append (bytes from JS). Bytes in, a provider's stream in the
 //!   middle, statements out to the core. Feeders know where bytes come from and
 //!   nothing about what they mean; they reach a provider only through
 //!   [`open`], [`sweep`] and [`provider_of`].
@@ -77,7 +77,7 @@ pub(crate) mod env;
 pub(crate) mod pi;
 pub(crate) mod summary;
 // Beneath every provider: a file's bytes as text, decompressed if need be.
-// Public for the feeders outside this crate (`inspect`, the browser).
+// Public for the feeders outside this crate (the browser).
 pub mod text;
 
 #[cfg(test)]
