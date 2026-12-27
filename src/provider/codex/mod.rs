@@ -234,9 +234,7 @@ impl Stream {
                             }));
                         }
                     }
-                    ResponseItem::Reasoning { .. }
-                    | ResponseItem::AgentMessage { .. }
-                    | ResponseItem::Other => {}
+                    ResponseItem::Reasoning | ResponseItem::AgentMessage | ResponseItem::Other => {}
                 }
                 ensure_activity(&mut out, owner);
             }
@@ -289,9 +287,7 @@ impl Stream {
                             out.push(by(FactKind::Interrupted));
                         }
                     }
-                    EventMsg::TaskStarted { .. }
-                    | EventMsg::TaskComplete { .. }
-                    | EventMsg::Other => {}
+                    EventMsg::TaskStarted | EventMsg::TaskComplete | EventMsg::Other => {}
                 }
                 ensure_activity(&mut out, owner);
             }
@@ -303,7 +299,7 @@ impl Stream {
             }
             // `world_state`, inter-agent metadata, usage records: context the
             // runtime wrote around the thread, not the thread speaking.
-            Payload::SessionMeta(_) | Payload::Other(_) => {}
+            Payload::SessionMeta(_) | Payload::Other => {}
         }
         out
     }
@@ -447,7 +443,7 @@ impl Stream {
             }
             // The request layer states these already, or they say nothing.
             Item::UserMessage { .. }
-            | Item::CollabAgentToolCall { .. }
+            | Item::CollabAgentToolCall
             | Item::AgentMessage
             | Item::Other => {}
         }

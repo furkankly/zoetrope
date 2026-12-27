@@ -1069,7 +1069,6 @@ mod tests {
                 agent_type: Some("guide".into()),
                 description: None,
                 tool_use_id: Some("ag1".into()),
-                stopped_by_user: None,
             },
         }
         .statement()

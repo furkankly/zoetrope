@@ -340,7 +340,7 @@ pub fn facts(source: &Source, entry: &Entry) -> Vec<Fact> {
                 out.push(meta(FactKind::Tally("queued".into())));
             }
         }
-        Entry::FileHistorySnapshot(_) => out.push(meta(FactKind::Tally("file edits".into()))),
+        Entry::FileHistorySnapshot => out.push(meta(FactKind::Tally("file edits".into()))),
         // Input absorbed mid-turn has no `user` line, so its attachment states
         // what that line would have. Main-thread only, as there.
         Entry::Attachment(e) if matches!(source, Source::Main) => {

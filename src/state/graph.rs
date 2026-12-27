@@ -264,7 +264,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: Some("research".into()),
             tool_use_id: Some("ag1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("abc123", None, &meta);
         m
@@ -387,7 +386,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag2".into()),
-            stopped_by_user: None,
         };
         model.apply_meta("def456", None, &meta2);
         let structural = sync(&mut flow, &model, Locale::En, false);
