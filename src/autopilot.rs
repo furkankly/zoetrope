@@ -12,7 +12,7 @@
 //! that pointer is.
 //!
 //! **The events are the point.** The synthesized events go through
-//! [`crate::handler::handle_event`], the same entry the real terminal uses — so
+//! `handler::handle_event`, the same entry the real terminal uses — so
 //! the scrubber-row intercept, the flow's hit testing, and the drag threshold
 //! all run for real. Animating the camera or the playhead directly would look
 //! superficially similar and demonstrate nothing.

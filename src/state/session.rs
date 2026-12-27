@@ -75,6 +75,7 @@ pub struct SessionModel {
 /// [`SessionModel::latest_event_at`] and rendered with an icon matching the
 /// scrubber's marker glyphs (◆ / ❋ / ✗).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LogEvent {
     pub ts: DateTime<Utc>,
     pub kind: LogKind,
@@ -84,6 +85,7 @@ pub struct LogEvent {
 /// What a [`LogEvent`] says: the session's own words when it has some, else
 /// what happened, for the UI to put in words in its language.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LogText {
     /// The session's words: a prompt excerpt, a spawn's description or summary.
     Said(String),
@@ -100,6 +102,7 @@ pub enum LogText {
 
 /// Which marker a [`LogEvent`] is — selects the caption's icon and colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LogKind {
     Prompt,
     Spawn,
@@ -109,6 +112,7 @@ pub enum LogKind {
 /// One user prompt in the main transcript — an era boundary on the session's
 /// timeline.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PromptInfo {
     /// One-line excerpt of the prompt text.
     pub excerpt: String,
@@ -121,6 +125,7 @@ pub struct PromptInfo {
 /// like all era attribution) and the assistant text immediately preceding the
 /// spawning tool call (stored: reasoning is not timestamp-derivable).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SpawnContext {
     /// Timestamp of the spawning `tool_use` entry.
     pub ts: Option<DateTime<Utc>>,
@@ -153,7 +158,7 @@ impl AgentStatus {
 ///
 /// In English, for `zoe inspect`; the UI asks its language's table, which
 /// follows the same rule.
-pub fn status_word(status: AgentStatus, interactive: bool) -> &'static str {
+pub(crate) fn status_word(status: AgentStatus, interactive: bool) -> &'static str {
     crate::i18n::Locale::En
         .strs()
         .status_word(status, interactive)
@@ -172,6 +177,7 @@ pub enum ToolState {
 
 /// One tool invocation within an agent.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ToolCallInfo {
     /// `tool_use.id` — join key for the result.
     pub id: String,
@@ -291,7 +297,7 @@ impl AgentInfo {
         self.interactive
     }
 
-    /// The status word for display — delegates to the free [`status_word`] so
+    /// The status word for display — delegates to the free `status_word` so
     /// cards (`AgentNode`, which has no `AgentInfo`) share the exact wording.
     pub fn status_word(&self) -> &'static str {
         status_word(self.status, self.interactive)

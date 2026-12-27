@@ -101,7 +101,7 @@ src/
 ├── theme.rs       # the colours: Theme (dark, light, terminal) as a rataflow Palette plus badges and spawn marks; ThemeChoice (--theme / ZOE_THEME, `auto` asks the terminal's background); `t` cycles
 ├── provider/
 │   ├── summary.rs # one-line tool-input summaries shared by every provider (truncate_summary, short_path); each provider keeps its own lexicon
-│   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream enum, open / sweep / assemble (DISCOVERY.md)
+│   ├── mod.rs     # the input side: Provider enum, SessionFile, Session, the Stream (a private parser per format), open / sweep / assemble (DISCOVERY.md)
 │   ├── harness.rs # (test) the conformance check: fold a fixture in shuffled orders and diff the result against its goldens
 │   ├── env.rs     # what discovery reads off the machine: environment variables and the home directory
 │   ├── text.rs    # beneath every provider: a file's bytes as text, zstd or gzip decoded when the first bytes say so (ruzstd, flate2, wasm too)

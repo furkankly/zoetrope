@@ -211,7 +211,8 @@ fn open_session(target: &Target, only: Option<Provider>) -> Result<Session> {
     open(target, only).map_err(|e| match e {
         OpenError::NotFound(Target::Id(_) | Target::Here(_)) => {
             let homes: Vec<(Provider, PathBuf)> = Provider::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|p| only.is_none_or(|o| o == *p))
                 .flat_map(|p| p.homes().into_iter().map(move |h| (p, h)))
                 .collect();

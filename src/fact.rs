@@ -36,6 +36,7 @@ pub type CallId = String;
 
 /// One statement about the session, with the envelope every fact shares.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Fact {
     /// The agent this fact is about. `None` only for session-level metadata.
     pub agent: Option<AgentId>,
@@ -47,9 +48,11 @@ pub struct Fact {
 
 /// What a fact says. Named after what the record *is*, not what it implies.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum FactKind {
     /// An agent exists. Creates the node. Idempotent: a second `Agent` for the
     /// same id only fills fields that are still empty.
+    #[non_exhaustive]
     Agent {
         kind: AgentKind,
         parent: Option<AgentId>,
@@ -67,6 +70,7 @@ pub enum FactKind {
     Activity,
     /// Naming for an agent that may not exist yet. Decorates, never creates:
     /// a group is born from its first child, not from the record that names it.
+    #[non_exhaustive]
     Label {
         agent_type: Option<String>,
         description: Option<String>,
@@ -76,6 +80,7 @@ pub enum FactKind {
     /// Output tokens. `dedup` is the key under which the format repeats one
     /// turn's usage across several records (Claude's `requestId`); `None` sums
     /// every fact as its own delta.
+    #[non_exhaustive]
     Tokens { output: u64, dedup: Option<String> },
     /// A human prompt on this agent's thread. An era boundary. Providers emit it
     /// only for text a person typed; injected text is not a prompt.
@@ -86,6 +91,7 @@ pub enum FactKind {
     /// A tool call began. `summary` is the provider's one-line rendering of the
     /// input (a command, a path), because what makes a good summary is a
     /// property of the tool vocabulary, which only the provider knows.
+    #[non_exhaustive]
     ToolStart {
         call: CallId,
         name: String,
@@ -93,9 +99,11 @@ pub enum FactKind {
     },
     /// A tool call ended with an observed outcome. Emitted only from a record
     /// that carries the outcome; never synthesised from silence.
+    #[non_exhaustive]
     ToolEnd { call: CallId, outcome: Outcome },
     /// This tool call spawns an agent. Lets the core record provenance for the
     /// child (which prompt era, which reasoning) before the child appears.
+    #[non_exhaustive]
     Spawn { call: CallId },
     /// The agent's end was observed in the format. Authoritative; pins the
     /// agent against time-derived revival.
@@ -106,6 +114,7 @@ pub enum FactKind {
     /// the core's to decide.
     Interrupted,
     /// Untimed session metadata, rendered as a labelled row. Latest wins.
+    #[non_exhaustive]
     Session { label: String, value: String },
     /// Untimed session metadata that counts occurrences.
     Tally(String),
@@ -121,6 +130,7 @@ pub enum FactKind {
 /// can also say when the call started, and the tool's duration must be right
 /// while the timeline still shows the record where it landed.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Statement {
     pub at: Option<DateTime<Utc>>,
     pub facts: Vec<Fact>,

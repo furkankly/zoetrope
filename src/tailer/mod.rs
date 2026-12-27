@@ -36,7 +36,9 @@ use crate::provider::Target;
 
 // Portable: the timeline item + its ordering (no IO → compiles on wasm).
 mod item;
+#[doc(hidden)]
 pub use item::Bundle;
+#[doc(hidden)]
 pub use item::ReplayItem;
 pub(crate) use item::Timing;
 #[cfg(test)]
@@ -65,6 +67,7 @@ pub use replay::{SessionRead, read_session};
 /// The App owns the playhead (unified Timeline model), so the tailer is a pure
 /// feeder — its only request is which session to watch.
 #[derive(Debug, Clone)]
+#[doc(hidden)]
 pub enum TailRequest {
     /// Switch to watching/replaying a session: a file, an id, or the newest
     /// session at a working directory (which is then followed as newer ones
@@ -74,6 +77,7 @@ pub enum TailRequest {
 
 /// Events the tailer task sends to the UI.
 #[derive(Debug)]
+#[doc(hidden)]
 pub enum UiEvent {
     /// What one live poll tick read, one statement per record (appended to
     /// the timeline's head as they arrive).
@@ -107,6 +111,7 @@ pub enum UiEvent {
 /// paces either way); `speed` is the replay speed multiplier (ignored in live mode). `only`
 /// forces one provider instead of reading it off the content.
 #[cfg(feature = "native")]
+#[doc(hidden)]
 pub async fn run(
     mut req_rx: mpsc::Receiver<TailRequest>,
     ui_tx: mpsc::Sender<UiEvent>,

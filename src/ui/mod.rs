@@ -1209,7 +1209,7 @@ mod tests {
 
         #[test]
         fn every_language_fits_the_help_dialog() {
-            for locale in Locale::ALL {
+            for &locale in Locale::ALL {
                 for line in help(locale) {
                     assert!(
                         cols(&line) <= HELP_INTERIOR,
@@ -1234,7 +1234,7 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let widest = labels(Locale::En).into_iter().map(cols).max().unwrap();
-            for locale in Locale::ALL {
+            for &locale in Locale::ALL {
                 for label in labels(locale) {
                     assert!(
                         cols(label) <= widest,
@@ -1248,7 +1248,7 @@ mod tests {
         /// and in its own words.
         #[test]
         fn every_language_draws_its_own_words() {
-            for locale in Locale::ALL {
+            for &locale in Locale::ALL {
                 let mut app = App::new("s".into(), Mode::Replay);
                 app.set_locale(locale);
                 app.show_help = true;

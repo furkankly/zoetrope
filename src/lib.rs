@@ -19,13 +19,17 @@
 //! `zoetrope-web` crate at `web/wasm/`, which depends on this one with default
 //! features off).
 //!
-//! Portable everywhere: the domain [`state`] (model + unified replay/live
-//! [`timeline`](state::Timeline) + flow-graph projection), the [`ui`] rendering,
-//! the [`fact`] vocabulary every transcript format is reduced to, and the
-//! [`provider`] providers that do the reducing. The wire types and pure replay
-//! assembly live in [`tailer`]; its live file-tailing + the terminal loop ([`tui`]) and input
-//! ([`handler`]) are native-only (they pull tokio/crossterm/fs) and `cfg`-gated
-//! behind the `native` feature.
+//! What it offers: the [`fact`] vocabulary every transcript format is reduced
+//! to; the [`provider`]s that do the reducing and find sessions on disk; the
+//! session model, its metadata and its text report in [`state`]; and
+//! `tailer::read_session`, which reads a whole session and folds it. The
+//! languages ([`i18n`]) and themes ([`theme`]) are named here too. Reading from
+//! disk is native-only, behind the `native` feature (on by default).
+//!
+//! The rest is the frontends' plumbing: the app state, the rendering, the live
+//! tailer and the terminal loop. It is public because the `zoe` binary and the
+//! browser crate are separate crates that link this one, and hidden from these
+//! docs: it may change shape in any release.
 
 pub mod fact;
 pub mod i18n;
@@ -33,17 +37,15 @@ pub mod provider;
 pub mod state;
 pub mod tailer;
 pub mod theme;
+#[doc(hidden)]
 pub mod ui;
 
-// The native frontend: terminal loop + crossterm input.
-//
-// Frontend plumbing, with no stability promise. These are public because the
-// `zoe` binary is a separate crate that links this one, not because they are an
-// interface to build on: they may change shape in any release. The parts meant
-// to be depended on are the domain and the vocabulary above.
+// The native frontend: terminal loop, crossterm input, the demo autopilot.
 #[cfg(feature = "native")]
+#[doc(hidden)]
 pub mod autopilot;
 #[cfg(feature = "native")]
-pub mod handler;
+mod handler;
 #[cfg(feature = "native")]
+#[doc(hidden)]
 pub mod tui;
