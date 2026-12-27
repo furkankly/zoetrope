@@ -148,13 +148,14 @@ enum Parser {
 }
 
 impl Stream {
-    /// Parse one line and state what it says. `None` for a blank or
-    /// unparsable line, or one that states nothing.
-    pub fn push(&mut self, line: &str) -> Option<Statement> {
+    /// Parse one line and state what it says. Empty for a blank or unparsable
+    /// line, or one that states nothing. A record rewritten in place states
+    /// one statement per write, in order.
+    pub fn push(&mut self, line: &str) -> Vec<Statement> {
         match &mut self.0 {
-            Parser::Claude(s) => s.push(line),
-            Parser::Codex(s) => s.push(line),
-            Parser::Pi(s) => s.push(line),
+            Parser::Claude(s) => s.push(line).into_iter().collect(),
+            Parser::Codex(s) => s.push(line).into_iter().collect(),
+            Parser::Pi(s) => s.push(line).into_iter().collect(),
         }
     }
 }

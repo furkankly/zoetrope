@@ -209,7 +209,7 @@ fn parse_file_into(
     let text = String::from_utf8_lossy(&bytes[..consumed]);
     items.extend(
         text.lines()
-            .filter_map(|l| stream.push(l))
+            .flat_map(|l| stream.push(l))
             .map(ReplayItem::new),
     );
     Ok(consumed as u64)

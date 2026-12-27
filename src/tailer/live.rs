@@ -307,7 +307,7 @@ async fn poll_live(
             return Some(session.reattach());
         }
         ReadResult::Lines(lines) => {
-            statements.extend(lines.iter().filter_map(|l| session.main_stream.push(l)));
+            statements.extend(lines.iter().flat_map(|l| session.main_stream.push(l)));
         }
         ReadResult::NoChange | ReadResult::Missing => {}
     }
@@ -397,7 +397,7 @@ fn read_tracked(
     for (path, (stream, state)) in tracked.iter_mut() {
         match read_appended(path, state) {
             ReadResult::Lines(lines) => {
-                statements.extend(lines.iter().filter_map(|l| stream.push(l)));
+                statements.extend(lines.iter().flat_map(|l| stream.push(l)));
             }
             ReadResult::Reset => reset = true,
             ReadResult::NoChange | ReadResult::Missing => {}

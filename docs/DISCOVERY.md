@@ -64,7 +64,7 @@ pub struct Session {
 pub struct Stream(Parser);
 enum Parser { Claude(claude::Stream), Codex(codex::Stream), Pi(Box<pi::Stream>) } // private; pi's and omp's files
 impl Stream {
-    pub fn push(&mut self, line: &str) -> Option<Statement>;
+    pub fn push(&mut self, line: &str) -> Vec<Statement>;
 }
 
 pub enum Target { Path(PathBuf), Id(String), Here(PathBuf) }

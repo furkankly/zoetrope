@@ -233,7 +233,7 @@ pub struct AgentInfo {
 pub enum TailRequest { Watch(Target) }                   // switch session; only request now (a path, an id, or a directory to follow)
 pub enum UiEvent {
     ReplayLoaded { session_id, items: Vec<ReplayItem>, speed, info: SessionInfo }, // bulk hand-off
-    Batch { session_id: String, statements: Vec<Statement> }, // per poll tick, one per record read
+    Batch { session_id: String, statements: Vec<Statement> }, // per poll tick, one per record written
     SessionReset { session_id: String },                 // truncation/rotation/a compressed file made plain/auto-switch
     Error(String),
 }
@@ -247,7 +247,8 @@ pub enum Timing {                     // how an item is placed on the timeline (
 ```
 
 The wire carries `Statement`s (`src/fact.rs`), not any provider's records: one
-per record read, holding the record's own time plus the facts it stated. The
+per record written, holding the record's own time plus the facts it stated (a
+record rewritten in place gives one per write, so `push` returns a `Vec`). The
 two times differ on purpose — a record sits on the timeline where the file
 wrote it (the only moment a live viewer could have known it), while each fact
 keeps its own time for the fold (a completion record can also say when the
