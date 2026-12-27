@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use tokio::sync::mpsc;
 
-use zoetrope::provider::{OpenError, Provider, ReadMode, Session, Target, open};
+use zoetrope::provider::{OpenError, Provider, Session, Target, open};
 use zoetrope::state::session::SessionModel;
 use zoetrope::state::{App, Mode};
 use zoetrope::tailer::{TailRequest, UiEvent};
@@ -181,53 +181,23 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
     })
 }
 
-/// Fully parse a session, every file of it, into a [`SessionModel`] and its
-/// [`SessionInfo`](zoetrope::state::SessionInfo). Shared by `inspect`; the
-/// live/replay path uses the tailer instead.
+/// Read a whole session into a [`SessionModel`] and its
+/// [`SessionInfo`](zoetrope::state::SessionInfo), as of now, for `inspect`. A
+/// file that can't be read is an error: the report would be missing it.
 fn parse_session_fully(
     target: &Target,
     only: Option<Provider>,
 ) -> Result<(SessionModel, zoetrope::state::SessionInfo)> {
     let session = open_session(target, only)?;
-    let mut model = SessionModel::new(session.id.clone());
-    let mut info = zoetrope::state::SessionInfo::default();
-    let p = session.provider;
-    let mut apply = |mut statement: zoetrope::fact::Statement| {
-        for f in statement.take_session_meta() {
-            info.apply(&f);
-        }
-        for f in &statement.facts {
-            model.apply_fact(f);
-        }
-    };
-    // Order is not critical — the model is fold-order independent — so files
-    // go in as the session lists them, root first.
-    for f in session.every_file() {
-        let text = zoetrope::provider::text::read_to_string(&f.path)
-            .with_context(|| format!("reading {}", f.path.display()))?;
-        match f.read {
-            ReadMode::Tail => {
-                let mut stream = p.stream_for(f);
-                for statement in text.lines().filter_map(|l| stream.push(l)) {
-                    apply(statement);
-                }
-            }
-            ReadMode::Whole => {
-                if let Some(statement) = p.sidecar(f, &text) {
-                    apply(statement);
-                }
-            }
-        }
+    let tailer::SessionRead {
+        model,
+        mut info,
+        unread,
+        ..
+    } = tailer::read_session(&session, chrono::Utc::now());
+    if let Some((path, e)) = unread.into_iter().next() {
+        return Err(anyhow::Error::new(e).context(format!("reading {}", path.display())));
     }
-
-    // Group nodes have no direct completion signal — roll them up from their
-    // children once everything is folded.
-    model.recompute_group_status();
-
-    // Interactive agents (main, forks) have no completion signal: derive
-    // their liveness against the wall clock — `inspect` is a point-in-time
-    // view, so a recently active session shows `running`, a long-quiet one `idle`.
-    model.recompute_liveness(Some(chrono::Utc::now()));
 
     // Which file it is, for when the same session is in more than one folder.
     let root = session.root.path.display().to_string();

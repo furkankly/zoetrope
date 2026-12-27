@@ -128,7 +128,7 @@ src/
 ├── tailer/        # background FEEDER (pure: no pacing/seeking — the App owns the playhead)
 │   ├── mod.rs     # task entry + shared wire types (TailRequest / UiEvent); the wire carries Statements
 │   ├── live.rs    # live tailing — one poll loop per session, emits UiEvent::Batch
-│   ├── replay.rs  # replay assembly (native): parse all files up front, merge by ts, then keep tailing
+│   ├── replay.rs  # replay assembly (native): parse all files up front, merge by ts, then keep tailing; read_session, the same read folded once (inspect)
 │   ├── item.rs    # portable replay-stream pieces — ReplayItem (a statement + its Timing), dating, and Bundle (the browser's feeder: files as text in, streams kept for appends); IO-free (wasm)
 │   └── bytes.rs   # incremental byte reader: stat / read-appended / split-on-\n / buffer-partial (pure, testable); a compressed file read whole, once
 └── ui/
@@ -359,7 +359,7 @@ The crossterm input channel is **unbounded** (input must never block); the **cap
 
 ## inspect subcommand
 
-`zoe inspect <file|id>`: open the session (`provider::open`, any provider, any file of it, or an id), fold every file, and print: session title, **session info** (the provider's labelled rows: mode · permission · queued · file edits · last prompt for Claude; app · version · cwd for Codex; cwd · thinking and turn tallies for pi and omp), agent/tool totals, then the agent tree (type, description, status, #tools, tokens). Exit non-zero on an unreadable or unrecognised file. **This is the headless smoke test** — CI-runnable end-to-end check of parser + session model + info extraction with no TTY.
+`zoe inspect <file|id>`: open the session (`provider::open`, any provider, any file of it, or an id), read and fold it as a replay reads it (`tailer::read_session`, so a line still being written waits), and print: session title, **session info** (the provider's labelled rows: mode · permission · queued · file edits · last prompt for Claude; app · version · cwd for Codex; cwd · thinking and turn tallies for pi and omp), agent/tool totals, then the agent tree (type, description, status, #tools, tokens). Exit non-zero on an unreadable or unrecognised file. **This is the headless smoke test** — CI-runnable end-to-end check of parser + session model + info extraction with no TTY.
 
 ## Testing (inline #[cfg(test)], no tests/ dir)
 
