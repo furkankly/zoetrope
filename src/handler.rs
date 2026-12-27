@@ -21,8 +21,7 @@ pub fn handle_event(event: &Event, app: &mut App) -> bool {
     match event {
         Event::Key(key) => handle_key(key, app),
         Event::Mouse(mouse) => {
-            // The detail panel's edge: a press on it grabs it, and the drag
-            // that follows resizes the panel rather than panning the graph.
+            // The panel's edge comes first, so dragging it doesn't pan the graph.
             let edge = match mouse.kind {
                 MouseEventKind::Down(MouseButton::Left) => app.split.press(mouse.column, mouse.row),
                 MouseEventKind::Drag(MouseButton::Left) => app.split.drag(mouse.column),
@@ -200,8 +199,6 @@ fn handle_key(key: &KeyEvent, app: &mut App) -> bool {
             return false;
         }
 
-        // The detail panel's edge: `<` moves it left (wider), `>` right
-        // (narrower, then hidden with the selection kept), as a drag would.
         KeyCode::Char('<') => {
             app.split.widen();
             return false;

@@ -1,8 +1,6 @@
 //! How the canvas is split between the graph and the detail panel: the panel's
 //! width, whether it is collapsed, and a drag on its edge. It lasts for the
-//! session, like the theme, and both frontends map their keys and mouse onto
-//! it: `<` moves the edge left (a wider panel), `>` moves it right (a narrower
-//! one, then hidden), as a drag would.
+//! session, like the theme.
 
 use ratatui::layout::Rect;
 

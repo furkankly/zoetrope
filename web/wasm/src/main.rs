@@ -484,8 +484,6 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
             set_page_locale(app.locale);
             return;
         }
-        // The detail panel's edge, as natively: `<` wider, `>` narrower then
-        // hidden.
         RKeyCode::Char('<') => return app.split.widen(),
         RKeyCode::Char('>') => return app.split.narrow(),
         // The other theme.
@@ -553,8 +551,7 @@ fn handle_mouse(ev: &RMouseEvent, held: bool, app: &mut App) {
     // were filtered upstream), so "a move" is just "not a button event".
     let moving = !matches!(ev.kind, RMouseKind::ButtonDown(_) | RMouseKind::ButtonUp(_));
 
-    // The detail panel's edge, as natively: a press on it grabs it, and the
-    // drag that follows resizes the panel rather than panning the graph.
+    // The panel's edge comes first, so dragging it doesn't pan the graph.
     let edge = if pressed {
         app.split.press(ev.col, ev.row)
     } else if matches!(ev.kind, RMouseKind::ButtonUp(_)) {
