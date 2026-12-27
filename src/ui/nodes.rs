@@ -9,9 +9,9 @@
 use rataflow::{NodeContent, NodeRenderContext};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Padding, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Widget};
 
 use crate::state::session::AgentStatus;
 
@@ -83,14 +83,21 @@ impl NodeContent for AgentNode {
 
         // Cell level (semantic zoom): too small for any text — a bordered card
         // carries no information here, so paint a solid status-colored block.
+        // With no colour to fill in (the plain theme), a shaded block in the
+        // text colour stands in, and the selected one is solid.
         if area.width < CELL_MIN_WIDTH || area.height < CELL_MIN_HEIGHT {
-            let mut fill = Style::default().bg(glyph_color);
+            let (symbol, mut fill) = if glyph_color == Color::Reset {
+                ("▒", Style::default())
+            } else {
+                (" ", Style::default().bg(glyph_color))
+            };
             if ctx.selected {
                 fill = fill.add_modifier(Modifier::REVERSED);
             }
+            let symbol = if ctx.selected { " " } else { symbol };
             for y in area.top()..area.bottom() {
                 for x in area.left()..area.right() {
-                    buf[(x, y)].set_char(' ').set_style(fill);
+                    buf[(x, y)].set_symbol(symbol).set_style(fill);
                 }
             }
             return;
@@ -108,6 +115,11 @@ impl NodeContent for AgentNode {
             .borders(Borders::ALL)
             .border_style(border_style)
             .style(bg_style);
+        // A palette whose accent is its muted colour (plain) can't mark the
+        // selected card by colour, so its border's weight does.
+        if ctx.selected && palette.accent == palette.muted {
+            block = block.border_type(BorderType::Thick);
+        }
 
         // Only pad when there's horizontal room to spare.
         if area.width >= 4 {

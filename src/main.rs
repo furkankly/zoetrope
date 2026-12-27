@@ -10,6 +10,7 @@
 //! zoe <file> --follow       follow a file's live edge instead of replaying
 //! zoe <file> --speed N      playback speed multiplier (default 8.0)
 //! zoe --provider <name> ... force the transcript format instead of detecting it
+//! zoe --theme <name>        auto, dark, light or terminal
 //! zoe inspect <file|id|dir> headless: print the session tree + info
 //! ```
 
@@ -22,6 +23,7 @@ use zoetrope::provider::{OpenError, Provider, ReadMode, Session, Target, open};
 use zoetrope::state::session::SessionModel;
 use zoetrope::state::{App, Mode};
 use zoetrope::tailer::{TailRequest, UiEvent};
+use zoetrope::theme::{Theme, ThemeChoice, no_color, terminal_backdrop};
 use zoetrope::{tailer, tui};
 
 /// Channel capacity for the bounded request/event channels.
@@ -39,11 +41,13 @@ pub enum Cli {
     /// start), a project dir (follow its live session), a session id, or
     /// `None` (the current project). `follow` starts at the live edge instead
     /// of replaying. `provider` forces the format instead of detecting it.
+    /// `theme` is `--theme`, which wins over `ZOE_THEME`.
     View {
         target: Option<String>,
         follow: bool,
         speed: f64,
         provider: Option<Provider>,
+        theme: Option<ThemeChoice>,
     },
     /// Headless: parse and print the session tree + info; no TUI. The target
     /// resolves like `View`'s: a file, a session id, or a project directory.
@@ -67,10 +71,18 @@ USAGE:
     zoe <file> --follow     follow a file's live edge instead of replaying
     zoe <file> --speed N    playback speed (default 8.0)
     zoe --provider <name>   force the format (claude, codex, pi, omp) instead of detecting it
+    zoe --theme <name>      auto (dark or light, matching the terminal), dark, light,
+                            or terminal (your terminal's own colour scheme)
     zoe inspect <file|id>   headless: print the session tree + info
     zoe --version           print the version and exit
 
-Once open, scrub/follow/pause/go-live are available no matter how you launched.";
+Once open, scrub/follow/pause/go-live are available no matter how you launched.
+
+ENVIRONMENT:
+    ZOE_THEME               the theme when --theme is not given (default auto)
+    NO_COLOR                no colour, unless --theme or ZOE_THEME names a theme
+    COLORFGBG               dark or light for auto, when the terminal can't say
+    ZOE_LANG                the language (en, zh), else the system's";
 
 /// Parse `std::env::args` into a [`Cli`]. Returns a usage error on bad input.
 fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
@@ -114,6 +126,7 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
     let mut follow = false;
     let mut speed = DEFAULT_REPLAY_SPEED;
     let mut provider = None;
+    let mut theme = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => {
@@ -139,6 +152,14 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
                 }
             }
             "--provider" => provider = provider_flag(&mut args)?,
+            "--theme" => {
+                let v = args
+                    .next()
+                    .ok_or_else(|| anyhow!("--theme requires a name\n\n{USAGE}"))?;
+                theme = Some(ThemeChoice::parse(&v).ok_or_else(|| {
+                    anyhow!("unknown theme {v:?}; known: {}", ThemeChoice::NAMES)
+                })?);
+            }
             other if other.starts_with('-') => {
                 bail!("unknown flag {other:?}\n\n{USAGE}");
             }
@@ -156,6 +177,7 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<Cli> {
         follow,
         speed,
         provider,
+        theme,
     })
 }
 
@@ -267,6 +289,7 @@ async fn run_tui(cli: Cli) -> Result<()> {
         follow,
         speed,
         provider,
+        theme,
     } = cli
     else {
         unreachable!("inspect handled in main");
@@ -316,6 +339,27 @@ async fn run_tui(cli: Cli) -> Result<()> {
 
     let mut app = App::new(session_id, mode);
     app.locale = zoetrope::i18n::Locale::from_env();
+    // `auto` and `terminal` need the terminal's background, asked before the
+    // TUI takes the terminal (the answer arrives on stdin).
+    app.in_terminal = true;
+    // `--theme` beats `ZOE_THEME`, which beats `NO_COLOR`, which beats `auto`.
+    // crossterm drops every colour under `NO_COLOR` on its own; zoe answers
+    // it with the plain theme instead, so a named theme, and `t`, still get
+    // their colours.
+    crossterm::style::force_color_output(true);
+    match theme.or_else(ThemeChoice::from_env) {
+        None if no_color() => app.set_theme(Theme::Plain),
+        choice => {
+            let choice = choice.unwrap_or_default();
+            let seen = if choice.asks() {
+                terminal_backdrop()
+            } else {
+                None
+            };
+            app.backdrop = seen.unwrap_or_default();
+            app.set_theme(choice.resolve(seen));
+        }
+    }
     tui::run(app, tail_tx, ui_rx).await
 }
 
@@ -431,6 +475,21 @@ mod tests {
     }
 
     #[test]
+    fn theme_flag_takes_a_known_name() {
+        match cli(&["--theme", "light", "s.jsonl"]).unwrap() {
+            Cli::View { theme, .. } => assert_eq!(theme, Some(ThemeChoice::Light)),
+            other => panic!("got {other:?}"),
+        }
+        match cli(&["--theme", "auto"]).unwrap() {
+            Cli::View { theme, .. } => assert_eq!(theme, Some(ThemeChoice::Auto)),
+            other => panic!("got {other:?}"),
+        }
+        let err = cli(&["--theme", "gold"]).unwrap_err().to_string();
+        assert!(err.contains("auto, dark, light, terminal"), "{err}");
+        assert!(cli(&["--theme"]).is_err());
+    }
+
+    #[test]
     fn speed_follow_and_provider_flags_in_any_order() {
         match cli(&["s.jsonl", "--speed", "4", "--follow", "--provider", "codex"]).unwrap() {
             Cli::View {
@@ -438,6 +497,7 @@ mod tests {
                 follow,
                 speed,
                 provider,
+                theme: None,
             } => {
                 assert_eq!(p, "s.jsonl");
                 assert_eq!(speed, 4.0);

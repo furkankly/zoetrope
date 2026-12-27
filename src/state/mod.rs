@@ -24,6 +24,7 @@ pub use crate::ui::chips::ChipTray;
 use self::session::SessionModel;
 use crate::i18n::Locale;
 use crate::tailer::UiEvent;
+use crate::theme::{Backdrop, Theme};
 
 /// Whether the app is watching a live session or replaying a finished one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +219,17 @@ pub struct App {
     /// ([`Locale::from_env`] natively), so a test never depends on its shell.
     /// Change it with [`App::set_locale`], which also rewords the cards.
     pub locale: Locale,
+    /// The colours the UI draws in. Dark until the caller says otherwise, so
+    /// a test never depends on its terminal. Change it with
+    /// [`App::set_theme`], which also recolours the flow.
+    pub theme: Theme,
+    /// Whether zoe draws in a terminal, whose colours `terminal` takes. Off in
+    /// the browser and in tests, which keeps `t` off `terminal`.
+    pub in_terminal: bool,
+    /// The terminal's own background, as asked at startup: `terminal` fills
+    /// the minimap's viewport box with the base colour nearest it. Dark when
+    /// zoe did not ask or got no answer.
+    pub backdrop: Backdrop,
     /// Node id awaiting a center-glide, set on a user selection and consumed by
     /// `draw` AFTER the flow has rendered into the split (narrower) canvas —
     /// `center_on` probes the last-rendered size, so centering at event time
@@ -238,7 +250,7 @@ impl App {
     /// configured flow and a fresh model.
     pub fn new(session_id: String, mode: Mode) -> Self {
         App {
-            flow: graph::new_flow(),
+            flow: graph::new_flow(Theme::default()),
             session: SessionModel::new(session_id.clone()),
             mode,
             is_paused: false,
@@ -249,6 +261,9 @@ impl App {
             chips: ChipTray::default(),
             show_help: false,
             locale: Locale::default(),
+            theme: Theme::default(),
+            in_terminal: false,
+            backdrop: Backdrop::default(),
             layout_dirty: false,
             last_error: None,
             should_quit: false,
@@ -473,7 +488,7 @@ impl App {
                 let genuine = !self.is_current(&session_id) || self.flow.nodes().count() > 0;
                 self.current_session_id = session_id.clone();
                 self.session = SessionModel::new(session_id);
-                self.flow = graph::new_flow();
+                self.flow = graph::new_flow(self.theme);
                 // A different session (or a truncated one) shares nothing with
                 // the rungs we hold, and a fresh `Timeline` restarts the
                 // generation counter — so they cannot be told apart by it.
@@ -814,6 +829,18 @@ impl App {
     pub fn set_locale(&mut self, locale: Locale) {
         self.locale = locale;
         graph::sync(&mut self.flow, &self.session, locale, false);
+    }
+
+    /// Draw in `theme` from now on. Only the colours change: session,
+    /// camera, selection and playhead stay as they are.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.flow.theme = rataflow::Theme::Custom(theme.palette());
+    }
+
+    /// The next theme, as `t` steps.
+    pub fn cycle_theme(&mut self) {
+        self.set_theme(self.theme.next(self.in_terminal));
     }
 
     /// Whether `session_id` matches the session currently being watched.

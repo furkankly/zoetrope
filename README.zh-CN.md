@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:5bb80ad48297 -->
+<!-- translated from README.md sha256:2bcde95fbe03 -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -121,6 +121,7 @@ zoe <id>                     # replay a session by id, or a unique prefix of one
 zoe <file.jsonl> --follow    # open a recording at its live edge
 zoe <file.jsonl> --speed N   # playback speed (default 8.0)
 zoe --provider codex ...     # one agent only: skip detection for a file, search only it for an id or dir
+zoe --theme light ...        # auto (default), dark, light or terminal
 zoe inspect <file|id>        # print the session tree and exit (no TUI)
 ```
 
@@ -155,6 +156,16 @@ export ZOE_CLAUDE_DIRS="$HOME/.claude-work:$HOME/.claude-personal"
 zoe 支持英文和简体中文。启动时使用系统语言，`ZOE_LANG=zh`（或 `en`）只为 zoe 指定语言，
 运行时按 `L` 切换，浏览器应用里也一样。本 README 有
 [英文原版](https://github.com/furkankly/zoetrope/blob/main/README.md)。
+
+### 主题
+
+zoe 启动时会按终端选择深色或浅色。`--theme`（或 `ZOE_THEME`）可以指定主题，运行时按 `t` 切换：
+
+- `dark` 和 `light` 是 zoe 自己的颜色，在任何终端里看起来都一样。
+- `terminal` 和终端里的其他内容保持一致：使用终端的背景（包括背景图片或半透明）、文字颜色，
+  并用配色方案里的黄、绿、红、灰来画 zoe 的强调色和边框，所以 Dracula 下就是 Dracula 风格的 zoe。
+
+设置了 `NO_COLOR` 时，zoe 不使用颜色，除非 `--theme` 或 `ZOE_THEME` 指定了主题。
 
 同一个引擎也能[在浏览器里运行](https://zoetrope.furkankly.dev/zh-cn/app/)，
 通过 [ratzilla](https://github.com/ratatui/ratzilla) 编译成 WebAssembly。可以从磁盘打开会话，
@@ -214,6 +225,7 @@ zoe 支持英文和简体中文。启动时使用系统语言，`ZOE_LANG=zh`（
 | `i` | 会话信息浮层 |
 | `?` | 帮助浮层 |
 | `L` | 下一种语言（English、简体中文） |
+| `t` | 下一个主题（dark、light、terminal） |
 | `esc` | 关闭浮层 / 取消选择 |
 | `q` / `ctrl-c` | 退出 |
 

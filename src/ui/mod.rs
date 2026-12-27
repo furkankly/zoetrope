@@ -16,15 +16,16 @@ pub(crate) mod panel;
 
 use crate::fact::{FactKind, Outcome};
 use crate::i18n::{Locale, Strs};
-use rataflow::{Background, MiniMap, MiniMapPosition};
+use rataflow::{Background, MiniMap, MiniMapPosition, MiniMapStyle};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Sparkline, SparklineBar};
 
 use crate::state::session::{LogKind, LogText};
 use crate::state::{App, Camera, Mode, Transport};
+use crate::theme::Theme;
 
 /// Render the entire UI for one frame.
 ///
@@ -277,27 +278,6 @@ pub(crate) fn compute_scrubber_tally(
 /// [`render_timeline_panel`]): a 2-row-tall tool-activity sparkline (with the
 /// playhead + markers overlaid) above a 1-row info line (playhead date+time on
 /// the left, transport tag on the right).
-/// The spawn mark on the scrubber strip and in the narration line: the
-/// session's provider's own emblem, in its own colour. Claude's sunburst in
-/// coral, Codex's circled star in green, pi's own letter in blue (pi has no
-/// emblem of its own; the letter is in every font), omega in violet for omp,
-/// pi's fork (a Greek letter beside pi's, for the same reason), a plain star
-/// in a neutral for a
-/// session whose root has not been stated yet. Two columns wide, like the
-/// other marks. Dingbats on purpose: every terminal and the browser's font
-/// atlas render them, the hexagon block is not. The browser's atlas drops the
-/// colour and shows the glyph alone, which still tells the providers apart.
-fn spawn_mark(provider: Option<crate::provider::Provider>) -> (&'static str, Color) {
-    use crate::provider::Provider;
-    match provider {
-        Some(Provider::Claude) => ("❋ ", Color::Indexed(173)),
-        Some(Provider::Codex) => ("❂ ", Color::Indexed(36)),
-        Some(Provider::Pi) => ("π ", Color::Indexed(110)),
-        Some(Provider::Omp) => ("ω ", Color::Indexed(140)),
-        None => ("✦ ", Color::Indexed(252)),
-    }
-}
-
 fn render_scrubber(frame: &mut Frame, area: Rect, app: &mut App) {
     if area.width < 8 || area.height < 4 {
         return;
@@ -417,7 +397,7 @@ fn render_scrubber(frame: &mut Frame, area: Rect, app: &mut App) {
         }
         // Event markers, PAST only (reveal as the playhead reaches them — in sync
         // with the graph's chips): spawns, then failures (more urgent → on top).
-        let (spawn_glyph, spawn_color) = spawn_mark(app.session.provider());
+        let (spawn_glyph, spawn_color) = app.theme.spawn_mark(app.session.provider());
         for c in (0..head).filter(|&c| spawn_at[c]) {
             buf[(x(c), marker_y)]
                 .set_symbol(spawn_glyph)
@@ -567,7 +547,7 @@ fn render_log_line(frame: &mut Frame, row: Rect, app: &App) {
         LogText::Spawned(tool) => (strs.log_spawned)(tool),
         LogText::Failed { tool, summary } => (strs.log_failed)(tool, summary.as_deref()),
     };
-    let (spawn_glyph, spawn_color) = spawn_mark(app.session.provider());
+    let (spawn_glyph, spawn_color) = app.theme.spawn_mark(app.session.provider());
     let (icon, icon_style) = match ev.kind {
         LogKind::Prompt => ("◆ ", bg.fg(palette.accent).add_modifier(Modifier::BOLD)),
         // The same mark as the spawn on the scrubber's marker strip.
@@ -590,7 +570,9 @@ fn render_log_line(frame: &mut Frame, row: Rect, app: &App) {
 /// Centered help overlay: full key reference + status-glyph legend.
 fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette, strs: &Strs) {
     let w = area.width.min(60);
-    let h = area.height.min(18);
+    // Every line, plus the two borders that carry the title and the close hint.
+    let lines = help_lines(palette, strs);
+    let h = area.height.min(lines.len() as u16 + 2);
     if w < 24 || h < 9 {
         return;
     }
@@ -620,10 +602,7 @@ fn render_help(frame: &mut Frame, area: Rect, palette: &rataflow::Palette, strs:
                 .centered()
                 .style(Style::default().bg(palette.surface).fg(palette.subtle)),
         );
-    frame.render_widget(
-        Paragraph::new(help_lines(palette, strs)).block(block),
-        popup,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 /// The help overlay's rows. The label column is as wide as the widest label in
@@ -658,9 +637,17 @@ fn help_lines(palette: &rataflow::Palette, strs: &Strs) -> Vec<Line<'static>> {
         strs.sec_info,
         strs.sec_replay,
         strs.sec_language,
+        strs.sec_theme,
         strs.sec_quit,
         strs.sec_status,
     ];
+    // `t` reaches `terminal` only where there is one, so the browser leaves
+    // it out, as it leaves out `q`.
+    let themes = Theme::cycle(!cfg!(target_arch = "wasm32"))
+        .iter()
+        .map(|t| t.label(strs))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let label_w = labels.iter().map(|l| cols(l)).max().unwrap_or(0) + 2;
     let label = |l: &str| Span::styled(format!(" {}", pad(l, label_w)), key);
     let row = |l: &str, text: String| Line::from(vec![label(l), Span::styled(text, txt)]);
@@ -684,6 +671,10 @@ fn help_lines(palette: &rataflow::Palette, strs: &Strs) -> Vec<Line<'static>> {
         row(
             strs.sec_language,
             format!("L {} ({languages})", strs.help_language),
+        ),
+        row(
+            strs.sec_theme,
+            format!("t {} ({})", strs.help_theme, themes),
         ),
         row(strs.sec_quit, quit_hint.into()),
         Line::from(""),
@@ -730,10 +721,11 @@ fn render_canvas(frame: &mut Frame, area: Rect, app: &mut App, show_minimap: boo
     let now = app.timeline.now_reference();
     chips::render(&app.chips, &app.flow, &app.session, now, frame.buffer_mut());
     if show_minimap {
-        frame.render_widget(
-            MiniMap::new(&app.flow).position(MiniMapPosition::TopRight),
-            area,
-        );
+        let mut minimap = MiniMap::new(&app.flow).position(MiniMapPosition::TopRight);
+        if let Some(fill) = app.theme.minimap_viewport(app.backdrop) {
+            minimap = minimap.style(MiniMapStyle::default().with_viewport_color(fill));
+        }
+        frame.render_widget(minimap, area);
     }
 }
 
@@ -771,17 +763,12 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         // Wordmark: the gold identity chip in every screenshot.
         Span::styled(
             " zoetrope ",
-            Style::default()
-                .bg(palette.accent)
-                .fg(palette.canvas_bg)
-                .add_modifier(Modifier::BOLD),
+            app.theme.badge(palette.accent).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" ", bg),
         Span::styled(
             badge,
-            bg.fg(palette.canvas_bg)
-                .bg(badge_color)
-                .add_modifier(Modifier::BOLD),
+            app.theme.badge(badge_color).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" ", bg),
         Span::styled(
@@ -1199,6 +1186,7 @@ mod tests {
                 " info      i session details (mode, prompts, …)",
                 " replay    space pause/resume",
                 " language  L switch (English · 简体中文)",
+                " theme     t switch (dark · light · terminal)",
                 " quit      q · ctrl-c",
                 "",
                 " status    ● active/running  ◌ idle  ✓ done  ✗ failed",

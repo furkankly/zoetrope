@@ -39,7 +39,11 @@ macro_rules! demo_subagent {
     ($id:literal) => {
         (
             concat!("demo/subagents/agent-", $id, ".jsonl"),
-            include_str!(concat!("../../../assets/claude/demo/subagents/agent-", $id, ".jsonl")),
+            include_str!(concat!(
+                "../../../assets/claude/demo/subagents/agent-",
+                $id,
+                ".jsonl"
+            )),
         )
     };
 }
@@ -48,7 +52,11 @@ macro_rules! demo_meta {
     ($id:literal) => {
         (
             concat!("demo/subagents/agent-", $id, ".meta.json"),
-            include_str!(concat!("../../../assets/claude/demo/subagents/agent-", $id, ".meta.json")),
+            include_str!(concat!(
+                "../../../assets/claude/demo/subagents/agent-",
+                $id,
+                ".meta.json"
+            )),
         )
     };
 }
@@ -70,7 +78,13 @@ macro_rules! demo_workflow_subagent {
 macro_rules! demo_workflow_meta {
     ($wf:literal, $id:literal) => {
         (
-            concat!("demo/subagents/workflows/", $wf, "/agent-", $id, ".meta.json"),
+            concat!(
+                "demo/subagents/workflows/",
+                $wf,
+                "/agent-",
+                $id,
+                ".meta.json"
+            ),
             include_str!(concat!(
                 "../../../assets/claude/demo/subagents/workflows/",
                 $wf,
@@ -85,7 +99,10 @@ macro_rules! demo_workflow_meta {
 /// under the paths the native discovery would see them at. The same
 /// `Bundle` that loads a user's session loads this one.
 const DEMO_FILES: &[(&str, &str)] = &[
-    ("demo.jsonl", include_str!("../../../assets/claude/demo.jsonl")),
+    (
+        "demo.jsonl",
+        include_str!("../../../assets/claude/demo.jsonl"),
+    ),
     demo_subagent!("a1000000000000001"),
     demo_meta!("a1000000000000001"),
     demo_subagent!("a2000000000000002"),
@@ -314,6 +331,10 @@ pub fn zoetrope_load(files_json: String, live: bool) -> String {
     let mode = if live { Mode::Live } else { Mode::Replay };
     let mut next = App::new(LOADED_SESSION_ID.to_string(), mode);
     next.locale = page_locale();
+    // A new session keeps the theme `t` chose for the last one.
+    if let Some(theme) = APP.with(|cell| cell.borrow().as_ref().map(|rc| rc.borrow().theme)) {
+        next.set_theme(theme);
+    }
     next.handle_ui_event(UiEvent::ReplayLoaded {
         session_id: LOADED_SESSION_ID.to_string(),
         items,
@@ -461,6 +482,11 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
         RKeyCode::Char('L') => {
             app.set_locale(app.locale.next());
             set_page_locale(app.locale);
+            return;
+        }
+        // The other theme.
+        RKeyCode::Char('t') => {
+            app.cycle_theme();
             return;
         }
 

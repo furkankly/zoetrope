@@ -181,6 +181,7 @@ strs! {
         sec_info,
         sec_replay,
         sec_language,
+        sec_theme,
         sec_quit,
         sec_status,
         help_camera,
@@ -196,6 +197,13 @@ strs! {
         help_replay,
         /// After `L`, which then lists the languages by their own names.
         help_language,
+        /// After `t`, which then lists the themes by name.
+        help_theme,
+        theme_dark,
+        theme_light,
+        theme_terminal,
+        /// The theme `NO_COLOR` gives, off `t`'s round.
+        theme_plain,
         /// How to quit in a browser, where `q` can't close the tab.
         help_quit_web,
         help_edges,
