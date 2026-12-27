@@ -7,7 +7,7 @@
 //! `response_item` is what went to or came from the model (messages,
 //! reasoning, tool calls and their raw outputs), `event_msg` is what Codex
 //! itself observed (turn boundaries, token counts, and `item_completed`, the
-//! operations that actually ran, with exit codes and thread ownership). The
+//! operations that actually ran, with their timing and exit codes). The
 //! provider reads both: the request layer proves the agent tried, the item
 //! layer says what happened.
 //!
@@ -19,6 +19,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 // ---------------------------------------------------------------------------
 // Envelope
@@ -58,7 +59,7 @@ pub enum Payload {
     TurnContext(TurnContext),
     /// `world_state`, `inter_agent_communication_metadata`,
     /// `token_usage_record`, and whatever a later version adds.
-    Other(String),
+    Other,
 }
 
 // ---------------------------------------------------------------------------
@@ -90,18 +91,11 @@ pub struct SessionMeta {
     /// parent's history, replayed so the child has context.
     pub subagent_history_start_ordinal: Option<u64>,
     /// The earlier history this file continues, by pointer instead of by
-    /// copy: set on a rewound thread's new file, and on a fork.
-    pub history_base: Option<HistoryBase>,
-}
-
-/// Where a file's inherited history ends in the file it continues.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct HistoryBase {
-    /// Despite the name, the rollout id of the file continued: the thread id
-    /// for a thread's first file, the id after the `_` for a later one.
-    pub thread_id: Option<String>,
-    pub end_ordinal_exclusive: Option<u64>,
-    pub end_byte_offset: Option<u64>,
+    /// copy: set on a rewound thread's new file, and on a fork. zoe reads only
+    /// that it is there. Its `thread_id` is, despite the name, the rollout id
+    /// of the file continued; `end_ordinal_exclusive` and `end_byte_offset`
+    /// mark where the kept history ends in it.
+    pub history_base: Option<IgnoredAny>,
 }
 
 impl SessionMeta {
@@ -109,7 +103,8 @@ impl SessionMeta {
         match self.thread_source.as_deref() {
             Some("subagent") => false,
             Some(_) => true,
-            // Older shape: a string source is a root, an object is a spawn.
+            // Older shape: a spawn object is a spawn; a string, or a shape
+            // not seen yet, is a root.
             None => !matches!(self.source, Source::Spawn { .. }),
         }
     }
@@ -154,10 +149,11 @@ impl SessionMeta {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(untagged)]
 pub enum Source {
-    Named(String),
     Spawn {
         subagent: SubagentSource,
     },
+    /// A root's frontend name, or a shape not seen yet.
+    Other(IgnoredAny),
     #[default]
     Unknown,
 }
@@ -175,7 +171,7 @@ pub enum SubagentSource {
         #[serde(default)]
         thread_spawn: ThreadSpawn,
     },
-    Kind(String),
+    Kind(IgnoredAny),
     #[default]
     Unknown,
 }
@@ -193,7 +189,6 @@ impl SubagentSource {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ThreadSpawn {
     pub parent_thread_id: Option<String>,
-    pub depth: Option<u32>,
     pub agent_path: Option<String>,
     pub agent_nickname: Option<String>,
 }
@@ -208,22 +203,16 @@ pub struct ThreadSpawn {
 pub enum ResponseItem {
     #[serde(rename = "message")]
     Message(Message),
-    /// Encrypted on the wire; `summary` is usually empty. The readable form
-    /// is the `Reasoning` item in the event layer.
+    /// Encrypted on the wire. The readable form is the `Reasoning` item in
+    /// the event layer.
     #[serde(rename = "reasoning")]
-    Reasoning {
-        #[serde(default)]
-        summary: Vec<serde_json::Value>,
-    },
+    Reasoning,
     /// A built-in or collaboration tool: `spawn_agent`, `wait_agent`,
     /// `send_message`, ...
     #[serde(rename = "function_call")]
     FunctionCall(FunctionCall),
     #[serde(rename = "function_call_output")]
-    FunctionCallOutput {
-        call_id: Option<String>,
-        output: Option<serde_json::Value>,
-    },
+    FunctionCallOutput { call_id: Option<String> },
     /// The `exec` tool: a JavaScript program calling `tools.*`, which runs
     /// zero or more real operations. Those surface as `item_completed`.
     #[serde(rename = "custom_tool_call")]
@@ -234,12 +223,9 @@ pub enum ResponseItem {
         #[serde(default)]
         output: Output,
     },
-    /// A message between agents (`author` → `recipient` by path).
+    /// A message between agents.
     #[serde(rename = "agent_message")]
-    AgentMessage {
-        author: Option<String>,
-        recipient: Option<String>,
-    },
+    AgentMessage,
     #[serde(other)]
     Other,
 }
@@ -266,8 +252,6 @@ impl Message {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ContentPart {
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
     pub text: Option<String>,
 }
 
@@ -300,12 +284,12 @@ pub struct CustomToolCall {
 pub enum Output {
     Text(String),
     Parts(Vec<ContentPart>),
-    Other(serde_json::Value),
+    Other(IgnoredAny),
 }
 
 impl Default for Output {
     fn default() -> Self {
-        Output::Other(serde_json::Value::Null)
+        Output::Other(IgnoredAny)
     }
 }
 
@@ -328,13 +312,12 @@ impl Output {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type")]
 pub enum EventMsg {
-    /// A turn began. Keyed by `turn_id`: a turn boundary within one thread,
-    /// not an agent's start.
+    /// A turn began: a turn boundary within one thread, not an agent's start.
     #[serde(rename = "task_started")]
-    TaskStarted { turn_id: Option<String> },
+    TaskStarted,
     /// A turn ended. Likewise not an agent's end.
     #[serde(rename = "task_complete")]
-    TaskComplete { turn_id: Option<String> },
+    TaskComplete,
     /// A turn cut short. `reason` is `interrupted` when the user (or a
     /// parent's `interrupt_agent`) stopped it, `replaced` when a new turn
     /// took its place. Not an end either: the thread can take a new turn.
@@ -343,8 +326,8 @@ pub enum EventMsg {
     /// Cumulative and last-call usage; `last_token_usage` is the delta.
     #[serde(rename = "token_count")]
     TokenCount { info: Option<TokenInfo> },
-    /// An operation that ran, with what the request layer lacks: ownership
-    /// (`thread_id`), timing, exit codes.
+    /// An operation that ran, with what the request layer lacks: timing and
+    /// exit codes.
     #[serde(rename = "item_completed")]
     ItemCompleted(Box<ItemCompleted>),
     #[serde(rename = "thread_settings_applied")]
@@ -375,8 +358,6 @@ pub struct ThreadSettings {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ItemCompleted {
-    pub thread_id: Option<String>,
-    pub turn_id: Option<String>,
     pub item: Item,
     pub started_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
@@ -412,10 +393,7 @@ pub enum Item {
     SubAgentActivity(SubAgentActivity),
     /// `wait`, `spawn`, `send` as observed items. The request layer already
     /// carries these as function calls.
-    CollabAgentToolCall {
-        tool: Option<String>,
-        status: Option<String>,
-    },
+    CollabAgentToolCall,
     /// Text a person typed. Present only in a root thread's rollout.
     UserMessage {
         #[serde(default)]
@@ -464,7 +442,6 @@ impl CommandExecution {
 pub struct ParsedCmd {
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    pub cmd: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -535,9 +512,7 @@ pub struct SubAgentActivity {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TurnContext {
-    pub turn_id: Option<String>,
     pub model: Option<String>,
-    pub cwd: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -555,7 +530,7 @@ pub fn parse_line(line: &str) -> Option<Line> {
     let payload = match env.kind.as_str() {
         "session_meta" => serde_json::from_value(env.payload)
             .map(|m| Payload::SessionMeta(Box::new(m)))
-            .unwrap_or_else(|_| Payload::Other(env.kind.clone())),
+            .unwrap_or_else(|_| Payload::Other),
         "response_item" => serde_json::from_value(env.payload)
             .map(Payload::ResponseItem)
             .unwrap_or(Payload::ResponseItem(ResponseItem::Other)),
@@ -564,8 +539,8 @@ pub fn parse_line(line: &str) -> Option<Line> {
             .unwrap_or(Payload::EventMsg(EventMsg::Other)),
         "turn_context" => serde_json::from_value(env.payload)
             .map(Payload::TurnContext)
-            .unwrap_or_else(|_| Payload::Other(env.kind.clone())),
-        other => Payload::Other(other.to_string()),
+            .unwrap_or_else(|_| Payload::Other),
+        _ => Payload::Other,
     };
     Some(Line {
         timestamp: env.timestamp,
@@ -596,6 +571,16 @@ mod tests {
         assert!(m.is_root());
         assert_eq!(m.parent(), None);
         assert_eq!(l.ordinal, Some(0));
+    }
+
+    #[test]
+    fn a_source_of_a_shape_not_seen_keeps_the_meta() {
+        let l = parse_line(r#"{"timestamp":"2026-08-26T16:13:35.494Z","ordinal":0,"type":"session_meta","payload":{"id":"c","session_id":"a","source":{"later":{"x":1}},"thread_source":"subagent","parent_thread_id":"a"}}"#).unwrap();
+        let Payload::SessionMeta(m) = l.payload else {
+            panic!("not meta");
+        };
+        assert!(!m.is_root());
+        assert_eq!(m.parent(), Some("a"));
     }
 
     #[test]
@@ -645,7 +630,7 @@ mod tests {
     #[test]
     fn unknown_kinds_are_skippable_not_fatal() {
         let l = parse_line(r#"{"timestamp":"2026-08-26T16:10:14.933Z","ordinal":6,"type":"world_state","payload":{"full":true}}"#).unwrap();
-        assert!(matches!(l.payload, Payload::Other(ref k) if k == "world_state"));
+        assert!(matches!(l.payload, Payload::Other));
         let l = parse_line(r#"{"timestamp":"2026-08-26T16:10:14.933Z","type":"event_msg","payload":{"type":"brand_new_event"}}"#).unwrap();
         assert!(matches!(l.payload, Payload::EventMsg(EventMsg::Other)));
         let l = parse_line(r#"{"type":"response_item","payload":{"type":"whatever"}}"#).unwrap();

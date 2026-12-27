@@ -1394,7 +1394,6 @@ mod tests {
                 agent_type: Some("guide".into()),
                 description: None,
                 tool_use_id: Some(tid.into()),
-                stopped_by_user: None,
             },
         };
 
@@ -1461,33 +1460,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn meta_stopped_by_user_does_not_terminate_an_active_agent() {
-        // `stoppedByUser` is a FINAL-outcome flag, but the meta folds at the
-        // agent's FIRST activity — applying it there would strand the agent
-        // `Stopped` for the whole replay (and prune its chips). Only the
-        // timestamped `<task-notification>` terminates it.
-        let mut m = SessionModel::new("s".into());
-        let meta = crate::provider::claude::wire::SubagentMeta {
-            agent_type: Some("guide".into()),
-            description: None,
-            tool_use_id: Some("ag".into()),
-            stopped_by_user: Some(true),
-        };
-        m.apply_meta("sub", None, &meta);
-        m.apply_update(&Record::Entry {
-            source: Source::Sub("sub".into()),
-            entry: entry(
-                r#"{"type":"assistant","uuid":"u","parentUuid":null,"timestamp":"2026-06-05T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Bash","input":{}}]}}"#,
-            ),
-        });
-        assert_eq!(
-            m.agent("sub").unwrap().status,
-            AgentStatus::Running,
-            "an active agent must not be Stopped by the static meta flag"
-        );
-    }
-
     fn assistant_tool_use(source: Source, tool_id: &str, name: &str) -> Record {
         let line = format!(
             r#"{{"type":"assistant","uuid":"u1","parentUuid":null,"timestamp":"2026-06-05T13:51:15.151Z","message":{{"role":"assistant","model":"claude-opus-4-8","content":[{{"type":"tool_use","id":"{tool_id}","name":"{name}","input":{{"command":"ls -la"}}}}],"usage":{{"output_tokens":42}}}}}}"#
@@ -1529,7 +1501,6 @@ mod tests {
                     agent_type: Some("guide".into()),
                     description: None,
                     tool_use_id: tid.map(String::from),
-                    stopped_by_user: None,
                 },
             };
             let journal_result = |agent_id: &str| Record::Entry {
@@ -1600,7 +1571,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
         m.apply_meta("childA", Some("wf_1"), &meta_a);
         m.recompute_group_status();
@@ -1611,7 +1581,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
         m.apply_meta("childB", Some("wf_1"), &meta_b);
         m.recompute_group_status();
@@ -1647,7 +1616,6 @@ mod tests {
             agent_type: Some("fork".into()),
             description: Some("yess".into()),
             tool_use_id: None,
-            stopped_by_user: None,
         };
         m.apply_meta("ayess-123", None, &meta);
 
@@ -1692,7 +1660,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("t1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &spawned);
         m.recompute_liveness(Some("2026-06-07T14:00:00.000Z".parse().unwrap()));
@@ -1761,7 +1728,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &meta);
 
@@ -1799,7 +1765,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag2".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub2", None, &meta2);
         assert_eq!(
@@ -1830,7 +1795,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("agx".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("subx", None, &meta);
         assert_eq!(
@@ -1854,7 +1818,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &meta);
         assert_eq!(
@@ -1870,7 +1833,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag2".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub2", None, &meta_err);
         assert_eq!(m.agent("sub2").unwrap().status, AgentStatus::Failed);
@@ -1881,7 +1843,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag3".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub3", None, &meta_pending);
         assert_eq!(m.agent("sub3").unwrap().status, AgentStatus::Running);
@@ -1899,7 +1860,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("t1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &meta);
         assert_eq!(m.last_active_agent_id().as_deref(), Some(MAIN_ID));
@@ -2062,7 +2022,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: Some("do research".into()),
             tool_use_id: Some("ag1".into()),
-            stopped_by_user: None,
         };
         let structural = m.apply_meta("abc123", None, &meta);
         assert!(structural);
@@ -2087,7 +2046,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("ag1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("abc123", None, &meta);
         m.apply_update(&tool_result(Source::Main, "ag1", true));
@@ -2104,7 +2062,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
 
         // Launch first, then the subagent meta creates the group.
@@ -2165,7 +2122,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
         let structural = m.apply_meta("wfsub1", Some("wf-99"), &meta);
         assert!(structural);
@@ -2230,7 +2186,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
         m.apply_meta("c1", Some("wf-1"), &meta);
         m.apply_meta("c2", Some("wf-1"), &meta);
@@ -2257,7 +2212,6 @@ mod tests {
             agent_type: Some("workflow-subagent".into()),
             description: None,
             tool_use_id: None,
-            stopped_by_user: None,
         };
         m.apply_meta("c1", Some("wf-1"), &meta);
         m.agents.get_mut("c1").unwrap().status = AgentStatus::Done;
@@ -2330,7 +2284,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("t1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &spawned);
         m.end_of_stream();

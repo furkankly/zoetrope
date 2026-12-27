@@ -1199,7 +1199,6 @@ mod tests {
                 agent_type: Some("explorer".into()),
                 description: None,
                 tool_use_id: None,
-                stopped_by_user: None,
             },
         }
         .statement()

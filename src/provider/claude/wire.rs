@@ -29,7 +29,7 @@ pub enum Entry {
     #[serde(rename = "assistant")]
     Assistant(Box<AssistantEntry>),
 
-    /// A system entry, distinguished further by `subtype`. Mostly ignored.
+    /// A system entry. Mostly ignored.
     #[serde(rename = "system")]
     System(Box<SystemEntry>),
 
@@ -56,7 +56,7 @@ pub enum Entry {
 
     /// File-history snapshot marker. Lean metadata.
     #[serde(rename = "file-history-snapshot")]
-    FileHistorySnapshot(FlatValueEntry),
+    FileHistorySnapshot,
 
     /// Queue-operation marker. Lean metadata.
     #[serde(rename = "queue-operation")]
@@ -65,7 +65,7 @@ pub enum Entry {
     // --- Ledger entries (subagent files + journal.jsonl). ---
     /// Ledger `started` entry. Excluded from the graph.
     #[serde(rename = "started")]
-    Started(LedgerEntry),
+    Started,
 
     /// Ledger `result` entry. In `journal.jsonl` it marks workflow-subagent
     /// completion (join on `agentId`).
@@ -90,37 +90,16 @@ pub fn is_spawn_tool(name: &str) -> bool {
 
 /// Common envelope fields shared by transcript entries (`user`, `assistant`,
 /// `system`, `attachment`).
-///
-/// `parent_uuid` is `Option<Option<String>>`: the root entry has it
-/// *present and null* (`Some(None)`), whereas flat metadata lines omit it
-/// entirely (`None`). Distinguishing the two matters for root detection.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Envelope {
     #[serde(default)]
-    pub uuid: Option<String>,
-    /// `Some(None)` = present-and-null (root); `None` = absent (flat metadata).
-    #[serde(rename = "parentUuid", default, deserialize_with = "double_option")]
-    pub parent_uuid: Option<Option<String>>,
-    #[serde(default)]
     pub timestamp: Option<DateTime<Utc>>,
-    #[serde(rename = "sessionId", default)]
-    pub session_id: Option<String>,
     /// The working directory the session ran in — used to show file paths
     /// relative to the project root (e.g. `src/main.rs`, not the absolute path).
     #[serde(default)]
     pub cwd: Option<String>,
-    #[serde(rename = "isSidechain", default)]
-    pub is_sidechain: Option<bool>,
-    #[serde(rename = "promptId", default)]
-    pub prompt_id: Option<String>,
     #[serde(rename = "requestId", default)]
     pub request_id: Option<String>,
-    /// Present on every line of a subagent file. Join key for subagents.
-    #[serde(rename = "agentId", default)]
-    pub agent_id: Option<String>,
-    /// Assistant-only, subagent files. Do NOT rely on it — join on `agentId`.
-    #[serde(rename = "attributionAgent", default)]
-    pub attribution_agent: Option<String>,
     /// Provenance of a `user` line. `origin.kind` is `"human"` for a typed/queued
     /// prompt and `"task-notification"` for system-injected async-agent reports —
     /// the authoritative human-vs-system discriminator, stronger than any text
@@ -153,13 +132,9 @@ pub struct AssistantEntry {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssistantMessage {
     #[serde(default)]
-    pub role: Option<String>,
-    #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     pub content: Vec<ContentBlock>,
-    #[serde(default)]
-    pub stop_reason: Option<String>,
     #[serde(default)]
     pub usage: Option<Usage>,
 }
@@ -179,8 +154,6 @@ pub enum ContentBlock {
     Thinking {
         #[serde(default)]
         thinking: String,
-        #[serde(default)]
-        signature: Option<String>,
     },
     #[serde(rename = "tool_use")]
     ToolUse(ToolUse),
@@ -199,11 +172,6 @@ pub struct ToolUse {
     /// prompt, subagent_type}` (see [`AgentToolInput`]).
     #[serde(default)]
     pub input: serde_json::Value,
-    /// Newer-schema field; absent on older transcripts. Observed as an object
-    /// (e.g. `{"type":"direct"}`), so it is kept as a raw [`serde_json::Value`]
-    /// — typing it as `Option<String>` silently dropped every tool-call line.
-    #[serde(default)]
-    pub caller: serde_json::Value,
 }
 
 /// Typed view of an `Agent` (or `Workflow`) tool_use `input`.
@@ -218,17 +186,11 @@ pub struct AgentToolInput {
     pub subagent_type: Option<String>,
 }
 
-/// Token usage. Sub-fields vary by version, all defaulted.
+/// Token usage: zoe counts output tokens.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Usage {
     #[serde(default)]
-    pub input_tokens: Option<u64>,
-    #[serde(default)]
     pub output_tokens: Option<u64>,
-    #[serde(default)]
-    pub cache_creation_input_tokens: Option<u64>,
-    #[serde(default)]
-    pub cache_read_input_tokens: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -244,7 +206,7 @@ pub struct UserEntry {
     pub message: Option<UserMessage>,
     /// Top-level sibling of `message`; object or string.
     #[serde(rename = "toolUseResult", default)]
-    pub tool_use_result: Option<StringOrValue>,
+    pub tool_use_result: Option<serde_json::Value>,
 }
 
 /// A workflow launch recorded in a main-transcript `toolUseResult`
@@ -265,7 +227,7 @@ impl UserEntry {
     /// The workflow launch this entry acknowledges, if it is one. Requires a
     /// `runId`; without it there is nothing to attribute the name to.
     pub fn workflow_launch(&self) -> Option<WorkflowLaunch> {
-        let Some(StringOrValue::Value(v)) = &self.tool_use_result else {
+        let Some(v) = &self.tool_use_result else {
             return None;
         };
         if v.get("taskType").and_then(|t| t.as_str()) != Some("local_workflow") {
@@ -354,8 +316,6 @@ impl UserEntry {
 /// The `message` object of a user entry.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UserMessage {
-    #[serde(default)]
-    pub role: Option<String>,
     /// `content` is string OR array of blocks.
     #[serde(default)]
     pub content: Option<UserContent>,
@@ -389,33 +349,20 @@ pub enum UserContentBlock {
 pub struct ToolResult {
     #[serde(rename = "tool_use_id", default)]
     pub tool_use_id: Option<String>,
-    /// Result payload; string OR array.
-    #[serde(default)]
-    pub content: Option<ToolResultContent>,
     /// **Missing means success.** Only `Some(true)` indicates failure.
     #[serde(default)]
     pub is_error: Option<bool>,
-}
-
-/// `tool_result` content: a bare string or an array of blocks.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-pub enum ToolResultContent {
-    Text(String),
-    Blocks(Vec<serde_json::Value>),
 }
 
 // ---------------------------------------------------------------------------
 // System / attachment / flat metadata / ledger
 // ---------------------------------------------------------------------------
 
-/// A `system` transcript entry, lean — distinguished by `subtype`.
+/// A `system` transcript entry: only its envelope is read.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SystemEntry {
     #[serde(flatten)]
     pub envelope: Envelope,
-    #[serde(default)]
-    pub subtype: Option<String>,
 }
 
 /// An `attachment` entry. Graph material only as a [`QueuedCommand`].
@@ -475,7 +422,7 @@ pub struct AiTitleEntry {
 }
 
 /// A flat metadata entry with no envelope (`last-prompt`, `mode`,
-/// `permission-mode`, `file-history-snapshot`, `queue-operation`).
+/// `permission-mode`, `queue-operation`).
 ///
 /// Captures the whole object as a `Value` so no required field can fail.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -484,17 +431,11 @@ pub struct FlatValueEntry {
     pub fields: serde_json::Value,
 }
 
-/// A ledger entry (`started` / `result`) from subagent files and
-/// `journal.jsonl`.
+/// A ledger `result` entry from subagent files and `journal.jsonl`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LedgerEntry {
-    #[serde(default)]
-    pub key: Option<String>,
     #[serde(rename = "agentId", default)]
     pub agent_id: Option<String>,
-    /// Present on `result`; absent on `started`.
-    #[serde(default)]
-    pub result: Option<serde_json::Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -516,10 +457,6 @@ pub struct SubagentMeta {
     pub description: Option<String>,
     #[serde(rename = "toolUseId", default)]
     pub tool_use_id: Option<String>,
-    /// Async background-agent terminal flag: the user stopped it mid-run. A
-    /// reliable terminal signal (the async `Agent` result is only a spawn ack).
-    #[serde(rename = "stoppedByUser", default)]
-    pub stopped_by_user: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -573,28 +510,6 @@ pub fn parse_task_notification(text: &str) -> Option<TaskNotification> {
         _ => TaskStatus::Other,
     };
     Some(TaskNotification { agent_id, status })
-}
-
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
-/// A value that may be serialized as a bare string or as an arbitrary object.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-pub enum StringOrValue {
-    Text(String),
-    Value(serde_json::Value),
-}
-
-/// Deserialize a possibly-absent, possibly-null field into `Option<Option<T>>`
-/// so callers can distinguish present-and-null from absent.
-fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(Option::<T>::deserialize(deserializer)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -696,16 +611,13 @@ mod tests {
     #[test]
     fn assistant_text_thinking_tool_use_with_caller() {
         // Real shape: assistant message with thinking + text + a tool_use that
-        // carries the newer `caller` field. parentUuid present (not root).
-        // `caller` is a real-world object (`{"type":"direct"}`), not a string.
+        // carries the newer `caller` object, which zoe doesn't read and must
+        // not trip over.
         let line = r#"{"type":"assistant","uuid":"u1","parentUuid":"p0","timestamp":"2026-06-05T13:51:15.151Z","sessionId":"s","isSidechain":false,"requestId":"req_1","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"tool_use","content":[{"type":"thinking","thinking":"let me think","signature":"sig"},{"type":"text","text":"On it."},{"type":"tool_use","id":"toolu_01","name":"Agent","caller":{"type":"direct"},"input":{"description":"do x","prompt":"go","subagent_type":"explorer"}}],"usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":5}}}"#;
         let entry = parse_line(line).expect("assistant parses");
         let Entry::Assistant(a) = entry else {
             panic!("expected assistant, got {entry:?}");
         };
-        assert_eq!(a.envelope.uuid.as_deref(), Some("u1"));
-        // present-and-non-null parent → Some(Some(..))
-        assert_eq!(a.envelope.parent_uuid, Some(Some("p0".to_string())));
         assert!(a.envelope.timestamp.is_some());
         let msg = a.message.expect("message present");
         assert_eq!(msg.model.as_deref(), Some("claude-opus-4-8"));
@@ -716,10 +628,6 @@ mod tests {
             panic!("third block is tool_use");
         };
         assert_eq!(tu.name.as_deref(), Some("Agent"));
-        assert_eq!(
-            tu.caller.get("type").and_then(|v| v.as_str()),
-            Some("direct")
-        );
         // Agent input is parseable into the typed view.
         let agent: AgentToolInput =
             serde_json::from_value(tu.input.clone()).expect("agent input parses");
@@ -727,16 +635,6 @@ mod tests {
         assert_eq!(agent.description.as_deref(), Some("do x"));
         let usage = msg.usage.expect("usage");
         assert_eq!(usage.output_tokens, Some(20));
-    }
-
-    #[test]
-    fn assistant_root_has_present_null_parent() {
-        // The single root entry: parentUuid present AND null → Some(None).
-        let line = r#"{"type":"user","uuid":"root","parentUuid":null,"timestamp":"2026-06-05T13:51:00.000Z","sessionId":"s","isSidechain":false,"message":{"role":"user","content":"hi"}}"#;
-        let Entry::User(u) = parse_line(line).expect("parses") else {
-            panic!("expected user");
-        };
-        assert_eq!(u.envelope.parent_uuid, Some(None));
     }
 
     #[test]
@@ -815,12 +713,12 @@ mod tests {
         };
         assert_eq!(tr.tool_use_id.as_deref(), Some("toolu_01"));
         assert_eq!(tr.is_error, None, "absent is_error must be None");
-        assert!(matches!(tr.content, Some(ToolResultContent::Text(_))));
     }
 
     #[test]
     fn user_tool_result_content_as_array() {
-        // tool_result.content polymorphic: here an array of blocks.
+        // tool_result.content is a string or, here, an array of blocks; zoe
+        // reads neither, and either shape parses.
         let line = r#"{"type":"user","uuid":"u5","parentUuid":"a3","timestamp":"2026-06-05T13:55:00.000Z","sessionId":"s","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_03","content":[{"type":"text","text":"line one"},{"type":"text","text":"line two"}]}]}}"#;
         let Entry::User(u) = parse_line(line).expect("parses") else {
             panic!("expected user");
@@ -831,10 +729,7 @@ mod tests {
         let UserContentBlock::ToolResult(tr) = &blocks[0] else {
             panic!("expected tool_result");
         };
-        match tr.content.as_ref().expect("content") {
-            ToolResultContent::Blocks(v) => assert_eq!(v.len(), 2),
-            other => panic!("expected array content, got {other:?}"),
-        }
+        assert_eq!(tr.tool_use_id.as_deref(), Some("toolu_03"));
     }
 
     // --- Flat metadata: no uuid/timestamp envelope ------------------------
@@ -884,7 +779,7 @@ mod tests {
                 ("last-prompt", Entry::LastPrompt(_)) => {}
                 ("mode", Entry::Mode(_)) => {}
                 ("permission-mode", Entry::PermissionMode(_)) => {}
-                ("file-history-snapshot", Entry::FileHistorySnapshot(_)) => {}
+                ("file-history-snapshot", Entry::FileHistorySnapshot) => {}
                 ("queue-operation", Entry::QueueOperation(_)) => {}
                 _ => panic!("{label} mis-dispatched to {entry:?}"),
             }
@@ -894,10 +789,7 @@ mod tests {
     #[test]
     fn system_and_attachment_entries() {
         let sys = r#"{"type":"system","uuid":"sy1","parentUuid":"p","timestamp":"2026-06-05T13:51:30.000Z","sessionId":"s","isSidechain":false,"subtype":"turn_duration","level":"info"}"#;
-        let Entry::System(s) = parse_line(sys).expect("system parses") else {
-            panic!("expected system");
-        };
-        assert_eq!(s.subtype.as_deref(), Some("turn_duration"));
+        assert!(matches!(parse_line(sys), Some(Entry::System(_))));
 
         let att = r#"{"type":"attachment","uuid":"at1","parentUuid":"p","timestamp":"2026-06-05T13:51:31.000Z","sessionId":"s","isSidechain":false,"attachment":{"type":"file"}}"#;
         let Entry::Attachment(a) = parse_line(att).expect("attachment parses") else {
@@ -911,29 +803,27 @@ mod tests {
     #[test]
     fn ledger_started_and_result() {
         let started = r#"{"type":"started","key":"v2:abcd","agentId":"af7dfc2eb54813aec"}"#;
-        let Entry::Started(l) = parse_line(started).expect("started parses") else {
-            panic!("expected started");
-        };
-        assert_eq!(l.agent_id.as_deref(), Some("af7dfc2eb54813aec"));
-        assert!(l.result.is_none());
+        assert!(matches!(parse_line(started), Some(Entry::Started)));
 
         let result = r#"{"type":"result","key":"v2:abcd","agentId":"a0fc04979e8dfcd68","result":{"summary":"done"}}"#;
         let Entry::Result(l) = parse_line(result).expect("result parses") else {
             panic!("expected result");
         };
         assert_eq!(l.agent_id.as_deref(), Some("a0fc04979e8dfcd68"));
-        assert!(l.result.is_some());
     }
 
     #[test]
-    fn subagent_lines_carry_agent_id_and_sidechain() {
-        // A subagent file line: agentId on every line, isSidechain true.
+    fn subagent_lines_parse() {
+        // A subagent file line carries agentId and isSidechain; zoe knows the
+        // agent from the file instead, and the line parses like any other.
         let line = r#"{"type":"assistant","uuid":"su1","parentUuid":"x","timestamp":"2026-06-05T13:56:00.000Z","sessionId":"s","isSidechain":true,"agentId":"a5301c73ab04591b2","attributionAgent":"a5301c73ab04591b2","message":{"role":"assistant","model":"claude-opus-4-8","content":[{"type":"text","text":"hi"}]}}"#;
         let Entry::Assistant(a) = parse_line(line).expect("parses") else {
             panic!("expected assistant");
         };
-        assert_eq!(a.envelope.agent_id.as_deref(), Some("a5301c73ab04591b2"));
-        assert_eq!(a.envelope.is_sidechain, Some(true));
+        assert_eq!(
+            a.message.and_then(|m| m.model).as_deref(),
+            Some("claude-opus-4-8")
+        );
     }
 
     // --- Unknown / garbage / blank ----------------------------------------

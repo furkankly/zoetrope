@@ -101,10 +101,6 @@ struct Spawned {
 }
 
 impl Stream {
-    pub fn new() -> Self {
-        Stream::default()
-    }
-
     /// The stream for one file of a session: the main agent's for its root,
     /// else the agent's whose transcript it is.
     pub fn for_file(file: &SessionFile) -> Self {
@@ -316,7 +312,7 @@ impl Stream {
                     out.push(by(FactKind::Interrupted));
                 }
             }
-            Body::Session(_) | Body::Other(_) => {}
+            Body::Session(_) | Body::Other => {}
         }
         out
     }
@@ -712,7 +708,7 @@ mod tests {
 
     #[test]
     fn header_states_main_and_cwd() {
-        let mut s = Stream::new();
+        let mut s = Stream::default();
         let st = s.push(HEADER).unwrap();
         assert_eq!(kinds(&st), ["Agent", "Session"]);
         assert!(matches!(
@@ -728,7 +724,7 @@ mod tests {
 
     #[test]
     fn a_turn_states_its_calls_and_their_outcomes() {
-        let mut s = Stream::new();
+        let mut s = Stream::default();
         s.push(HEADER);
         let st = s.push(r#"{"type":"message","id":"a","parentId":"u","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[{"type":"text","text":"Reading."},{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"/w/p/notes.txt"}},{"type":"toolCall","id":"c2","name":"bash","arguments":{"command":"cat missing.txt"}}],"model":"claude-opus-4-8","usage":{"output":245},"stopReason":"toolUse"}}"#).unwrap();
         assert_eq!(
@@ -940,7 +936,7 @@ mod tests {
     /// pending forever. An aborted one also says the agent was cut short.
     #[test]
     fn a_failed_turn_runs_no_calls() {
-        let mut s = Stream::new();
+        let mut s = Stream::default();
         s.push(HEADER);
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:19.002Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}],"model":"m","usage":{"output":0},"stopReason":"aborted"}}"#).unwrap();
         assert_eq!(kinds(&st), ["Model", "Tally", "Interrupted"]);
@@ -951,7 +947,7 @@ mod tests {
 
     #[test]
     fn prompts_names_and_settings() {
-        let mut s = Stream::new();
+        let mut s = Stream::default();
         s.push(HEADER);
         let st = s.push(r#"{"type":"message","timestamp":"2026-12-25T17:27:15.000Z","message":{"role":"user","content":"Read notes.txt\n"}}"#).unwrap();
         assert!(matches!(&st.facts[0].kind, FactKind::Prompt(p) if p == "Read notes.txt"));

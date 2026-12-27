@@ -154,8 +154,8 @@ This is one provider's format, modelled in `provider/claude/wire.rs` and found o
 **Linkage:** `meta.toolUseId` === the `Agent` tool_use block `.id` in the main transcript; `meta.agentType` === `tool_use.input.subagent_type`.
 
 ### Entries — `#[serde(tag = "type")]` + `#[serde(other)] Unknown`
-- **Transcript entries** (`user`, `assistant`, `system`, `attachment`): envelope has `uuid`, `parentUuid` (null only on the single root — distinguish *present-and-null* from *absent*), `timestamp` (ISO8601 UTC millis, e.g. `2026-06-05T13:51:15.151Z`), `sessionId`, `isSidechain` (false in main, true in subagent files), optional `promptId`, `requestId` (assistant-only). Subagent lines add `agentId` (all lines) and `attributionAgent` (assistant lines only — do NOT rely on it; join on `agentId`).
-- **assistant**: `.message = {role, model, content[], stop_reason, usage}`. Content block types: `text {text}`, `thinking {thinking, signature}`, `tool_use {id, name, input, caller?}` (`caller` is newer-schema; Option). `usage.output_tokens` etc. — sub-fields vary by version, all Option/default. `model` e.g. `claude-opus-4-8`.
+- **Transcript entries** (`user`, `assistant`, `system`, `attachment`): envelope has `uuid`, `parentUuid` (null only on the single root), `timestamp` (ISO8601 UTC millis, e.g. `2026-06-05T13:51:15.151Z`), `sessionId`, `isSidechain` (false in main, true in subagent files), optional `promptId`, `requestId` (assistant-only). Subagent lines add `agentId` (all lines) and `attributionAgent` (assistant lines only — do NOT rely on it; join on `agentId`).
+- **assistant**: `.message = {role, model, content[], stop_reason, usage}`. Content block types: `text {text}`, `thinking {thinking, signature}`, `tool_use {id, name, input, caller?}` (`caller` is newer-schema, an object zoe doesn't read). `usage.output_tokens` etc. — sub-fields vary by version, all Option/default. `model` e.g. `claude-opus-4-8`.
 - **user**: `.message.content` is **string OR array** (untagged enum). Array blocks: `text`, `tool_result {tool_use_id, content, is_error?}` — `content` is **also string-or-array**; `is_error` is `Option<bool>`, **missing means success**. Top-level optional `toolUseResult` (object|string) sibling of `.message`.
 - **system**: subtypes via `subtype` field (`turn_duration`, `stop_hook_summary`, `local_command`, …) — keep as a lean variant, mostly ignored.
 - **attachment**: `.attachment.type` various — context injections, not graph material.
@@ -373,9 +373,9 @@ Worth testing: transcript line parsing against real-format fixture strings (ever
 - [ ] Draw every loop iteration; post-select try_recv drains; unbounded crossterm channel
 - [ ] `tick_animation` wired (rwy reference loop lacks it)
 - [ ] Partial trailing line buffered; `len < offset` → reset + SessionReset
-- [ ] `parentUuid` present-and-null (root) vs absent (metadata) — Option handling, lean variants for flat types
+- [ ] Flat metadata types have no envelope — lean variants
 - [ ] `is_error` missing = success
-- [ ] user content + tool_result content polymorphic string|array
+- [ ] user content polymorphic string|array
 - [ ] Only `<uuid>.jsonl` in project dir + `subagents/**/agent-*.jsonl`; never skill-injections.jsonl/journal as transcript
 - [ ] camera modes per the Camera section (Overview auto-fit / Follow tracking / Manual); min_zoom raised
 - [ ] No network deps anywhere in the tree

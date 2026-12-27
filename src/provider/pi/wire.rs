@@ -23,6 +23,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 /// One line of a session file.
@@ -72,15 +73,14 @@ pub enum Body {
         data: Option<Value>,
     },
     /// Everything else: `label`, `usage`, and any type newer than this
-    /// model. The type is kept.
-    Other(String),
+    /// model.
+    Other,
 }
 
 /// The header: which session this file is, and where it ran.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Header {
-    pub version: Option<u32>,
     /// The session id. A uuid unless `--session-id` named it.
     pub id: Option<String>,
     pub timestamp: Option<DateTime<Utc>>,
@@ -107,8 +107,6 @@ pub struct Message {
     /// Assistant: why the turn stopped: `stop`, `toolUse`, `length`,
     /// `error`, `aborted`, ….
     pub stop_reason: Option<String>,
-    /// Assistant, when the turn failed: what went wrong.
-    pub error_message: Option<String>,
     /// Tool result: the call it answers.
     pub tool_call_id: Option<String>,
     /// Tool result: whether the tool failed. Always written.
@@ -123,7 +121,7 @@ pub struct Message {
 pub enum Content {
     Text(String),
     Blocks(Vec<Block>),
-    Other(Value),
+    Other(IgnoredAny),
 }
 
 impl Default for Content {
@@ -490,7 +488,7 @@ pub fn parse_line(line: &str) -> Option<Line> {
         "session" => Body::Session(serde_json::from_value(v.clone()).unwrap_or_default()),
         "message" => match obj.remove("message").map(serde_json::from_value) {
             Some(Ok(m)) => Body::Message(Box::new(m)),
-            _ => Body::Other(kind),
+            _ => Body::Other,
         },
         // omp writes `model`, `<provider>/<id>`.
         "model_change" => Body::ModelChange {
@@ -523,7 +521,7 @@ pub fn parse_line(line: &str) -> Option<Line> {
             custom_type: str_field("customType"),
             details: obj.get("details").cloned(),
         },
-        _ => Body::Other(kind),
+        _ => Body::Other,
     };
     Some(Line { timestamp, body })
 }
@@ -557,7 +555,6 @@ mod tests {
     #[test]
     fn header_and_entry_envelope() {
         let h = parse_header(r#"{"type":"session","version":3,"id":"01a2ae3e-18d0-7058-a7c1-442ec824f456","timestamp":"2026-12-25T17:27:14.897Z","cwd":"/w/p"}"#).unwrap();
-        assert_eq!(h.version, Some(3));
         assert_eq!(
             h.id.as_deref(),
             Some("01a2ae3e-18d0-7058-a7c1-442ec824f456")
@@ -616,12 +613,12 @@ mod tests {
         )
         .unwrap();
         assert!(l.timestamp.is_some());
-        assert!(matches!(l.body, Body::Other(ref t) if t == "label"));
+        assert!(matches!(l.body, Body::Other));
         // A message whose body is not a message object.
         let l =
             parse_line(r#"{"type":"message","timestamp":"2026-12-25T17:27:15.000Z","message":7}"#)
                 .unwrap();
-        assert!(matches!(l.body, Body::Other(_)));
+        assert!(matches!(l.body, Body::Other));
         assert!(parse_line("not json").is_none());
         assert!(parse_line(r#"{"no":"type"}"#).is_none());
     }

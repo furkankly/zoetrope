@@ -1102,7 +1102,6 @@ mod tests {
                         agent_type: Some("subagent".into()),
                         description: None,
                         tool_use_id: tool_use_id.map(str::to_string),
-                        stopped_by_user: None,
                     },
                 }
                 .facts(),

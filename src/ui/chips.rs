@@ -453,7 +453,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("t1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &meta);
         let agent = m.agents.get_mut("sub1").unwrap();
@@ -480,7 +479,6 @@ mod tests {
             agent_type: Some("guide".into()),
             description: None,
             tool_use_id: Some("t1".into()),
-            stopped_by_user: None,
         };
         m.apply_meta("sub1", None, &meta);
         let agent = m.agents.get_mut("sub1").unwrap();
