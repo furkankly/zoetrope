@@ -12,12 +12,14 @@ pub(crate) mod graph;
 pub mod info;
 pub mod render;
 pub mod session;
+pub(crate) mod split;
 pub(crate) mod timeline;
 
 // `App`'s public fields, nameable from outside without exposing the module
 // layout they live in.
 pub use self::graph::AgentFlow;
 pub use self::info::SessionInfo;
+pub use self::split::Split;
 pub use self::timeline::Timeline;
 pub use crate::ui::chips::ChipTray;
 
@@ -198,6 +200,9 @@ pub struct App {
     /// Screen rect of the scrubber bar from the last render, so the input
     /// handler can map a click/drag on it to a seek. `None` when not drawn.
     pub scrubber_area: Option<ratatui::layout::Rect>,
+    /// How the canvas is split between the graph and the detail panel, and
+    /// where the panel's edge was drawn, for `<`, `>` and a drag on it.
+    pub split: Split,
     /// Cached per-column scrubber tallies (head-independent), recomputed only when
     /// the item count or bar width changes — not every frame. See
     /// [`crate::ui::ScrubberTally`].
@@ -270,6 +275,7 @@ impl App {
             camera_glide: None,
             timeline: Timeline::new(),
             scrubber_area: None,
+            split: Split::default(),
             scrubber_tally: None,
             era_cache: None,
             last_batch_at: None,

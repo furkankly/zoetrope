@@ -64,19 +64,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     // the canvas render (borrow split: companions take &Flow, Widget is &mut).
     let selected = app.selected_agent_id();
 
-    // When an agent is selected, split the canvas 30/70 for the detail panel —
-    // the panel is what you're reading; the canvas only keeps the selected
-    // node (click-centered) in view for orientation.
+    // When an agent is selected, the detail panel takes the right of the
+    // canvas, as wide as `app.split` says (`<`, `>`, a drag on its edge), or
+    // none of it while collapsed: the graph keeps the selected node in view.
     let (flow_area, panel_area) = if selected.is_some() {
-        let [left, right] =
-            Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
-                .areas(canvas_area);
-        (left, Some(right))
+        app.split.layout(canvas_area)
     } else {
+        app.split.clear_area();
         (canvas_area, None)
     };
 
-    render_canvas(frame, flow_area, app, selected.is_none());
+    render_canvas(frame, flow_area, app, panel_area.is_none());
 
     // A user selection centers its node — resolved HERE, after the flow has
     // rendered into the (possibly just-narrowed) canvas, because `center_on`
@@ -660,6 +658,10 @@ fn help_lines(palette: &rataflow::Palette, strs: &Strs) -> Vec<Line<'static>> {
         row(strs.sec_viewport, strs.help_viewport.into()),
         row(strs.sec_panel, strs.help_panel.into()),
         Line::from(vec![
+            Span::styled(" ".repeat(label_w + 1), key),
+            Span::styled(strs.help_panel_size, txt),
+        ]),
+        Line::from(vec![
             label(strs.sec_timeline),
             Span::styled(format!("{} ", strs.help_timeline_a), txt),
             Span::styled("◆", bg.fg(palette.accent)),
@@ -1181,6 +1183,7 @@ mod tests {
                 " navigate  tab / shift-tab cycle · ↑↓←→ · click select",
                 " viewport  h j k l pan · + - zoom · 0 reset · c center",
                 " panel     j/k · pgup/pgdn scroll · esc close",
+                "           < wider · > narrower, then hidden · or drag",
                 " timeline  [ ] step prompts ◆ · End/g live · drag to seek",
                 " pacing    s skip idle gaps (on = »; off = real-time)",
                 " info      i session details (mode, prompts, …)",

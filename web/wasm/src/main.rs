@@ -484,6 +484,8 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
             set_page_locale(app.locale);
             return;
         }
+        RKeyCode::Char('<') => return app.split.widen(),
+        RKeyCode::Char('>') => return app.split.narrow(),
         // The other theme.
         RKeyCode::Char('t') => {
             app.cycle_theme();
@@ -504,6 +506,7 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
                 app.show_info = false;
             } else if app.camera != Camera::Follow {
                 app.flow.clear_selection();
+                app.split.deselected();
                 app.detail_scroll = 0;
                 app.detail_follow = true;
             }
@@ -530,7 +533,7 @@ fn handle_key(key: RKeyEvent, app: &mut App) {
 /// if an agent is selected (key consumed); `false` lets it fall through to the
 /// graph. Mirrors the native handler.
 fn scroll_detail(app: &mut App, delta: i32) -> bool {
-    if app.selected_agent_id().is_none() {
+    if app.selected_agent_id().is_none() || app.split.collapsed {
         return false;
     }
     if delta < 0 {
@@ -547,6 +550,18 @@ fn handle_mouse(ev: &RMouseEvent, held: bool, app: &mut App) {
     // Events reaching here are ButtonDown/ButtonUp or a move (clicks/enter/exit
     // were filtered upstream), so "a move" is just "not a button event".
     let moving = !matches!(ev.kind, RMouseKind::ButtonDown(_) | RMouseKind::ButtonUp(_));
+
+    // The panel's edge comes first, so dragging it doesn't pan the graph.
+    let edge = if pressed {
+        app.split.press(ev.col, ev.row)
+    } else if matches!(ev.kind, RMouseKind::ButtonUp(_)) {
+        app.split.release()
+    } else {
+        held && moving && app.split.drag(ev.col)
+    };
+    if edge {
+        return;
+    }
 
     if let Some(bar) = app.scrubber_area
         && (pressed || (held && moving))

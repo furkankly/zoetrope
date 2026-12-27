@@ -96,6 +96,8 @@ when you installed it has to be started again before Herdr can name it.
 | <kbd>c</kbd> | center on the selected agent |
 | click | open an agent's detail panel |
 | <kbd>j</kbd> / <kbd>k</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | scroll the detail panel |
+| <kbd>&lt;</kbd> / <kbd>&gt;</kbd> | widen / narrow the detail panel; past the narrowest it hides and the agent stays selected |
+| drag the panel's edge | resize the detail panel |
 | <kbd>i</kbd> | session info overlay |
 | <kbd>?</kbd> | help overlay |
 | <kbd>L</kbd> | next language (English, 简体中文) |
@@ -104,7 +106,7 @@ when you installed it has to be started again before Herdr can name it.
 | <kbd>q</kbd> / <kbd>ctrl-c</kbd> | quit (native) |
 
 <kbd>j</kbd> / <kbd>k</kbd> scroll the detail panel when an agent is selected, and
-pan the graph otherwise.
+pan the graph otherwise. The panel opens at 70% of the window, at most 100 columns.
 
 ### Language
 
