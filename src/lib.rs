@@ -30,6 +30,10 @@
 //! tailer and the terminal loop. It is public because the `zoe` binary and the
 //! browser crate are separate crates that link this one, and hidden from these
 //! docs: it may change shape in any release.
+//!
+//! [`examples/facts.rs`](https://github.com/furkankly/zoetrope/blob/main/examples/facts.rs)
+//! reads a session both ways: folded into the model, and as the facts its
+//! main file states.
 
 pub mod fact;
 pub mod i18n;
