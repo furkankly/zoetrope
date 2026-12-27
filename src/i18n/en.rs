@@ -53,6 +53,7 @@ pub const EN: Strs = Strs {
     help_navigate: "tab / shift-tab cycle · ↑↓←→ · click select",
     help_viewport: "h j k l pan · + - zoom · 0 reset · c center",
     help_panel: "j/k · pgup/pgdn scroll · esc close",
+    help_panel_size: "< wider · > narrower, then hidden · or drag",
     help_timeline_a: "[ ] step prompts",
     help_timeline_b: "End/g live · drag to seek",
     help_pacing: "s skip idle gaps (on = »; off = real-time)",

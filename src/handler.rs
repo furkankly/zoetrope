@@ -21,6 +21,17 @@ pub fn handle_event(event: &Event, app: &mut App) -> bool {
     match event {
         Event::Key(key) => handle_key(key, app),
         Event::Mouse(mouse) => {
+            // The detail panel's edge: a press on it grabs it, and the drag
+            // that follows resizes the panel rather than panning the graph.
+            let edge = match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => app.split.press(mouse.column, mouse.row),
+                MouseEventKind::Drag(MouseButton::Left) => app.split.drag(mouse.column),
+                MouseEventKind::Up(MouseButton::Left) => app.split.release(),
+                _ => false,
+            };
+            if edge {
+                return false;
+            }
             // A press/drag on the scrubber row seeks the playhead — intercept it
             // before the flow sees it (else it reads as a pane drag → pan).
             if let Some(bar) = app.scrubber_area
@@ -182,9 +193,21 @@ fn handle_key(key: &KeyEvent, app: &mut App) -> bool {
                 // part of Follow's contract (it auto-narrates the active agent),
                 // and a user selection would have dropped Follow to Manual anyway.
                 app.flow.clear_selection();
+                app.split.deselected();
                 app.detail_scroll = 0;
                 app.detail_follow = true;
             }
+            return false;
+        }
+
+        // The detail panel's edge: `<` moves it left (wider), `>` right
+        // (narrower, then hidden with the selection kept), as a drag would.
+        KeyCode::Char('<') => {
+            app.split.widen();
+            return false;
+        }
+        KeyCode::Char('>') => {
+            app.split.narrow();
             return false;
         }
 
@@ -233,9 +256,10 @@ const PAGE_SCROLL: i32 = 10;
 /// Scroll the detail panel's tool-call list by `delta` rows, clamped to the
 /// selected agent's tool-call count. Returns `true` if an agent was selected
 /// (so the key is consumed and not forwarded to the flow); `false` lets the key
-/// fall through to graph navigation when no panel is shown.
+/// fall through to graph navigation when no panel is shown (nothing selected,
+/// or the panel collapsed).
 fn scroll_detail(app: &mut App, delta: i32) -> bool {
-    if app.selected_agent_id().is_none() {
+    if app.selected_agent_id().is_none() || app.split.collapsed {
         return false;
     }
     // Scrolling up detaches the tail; scrolling down to the bottom re-attaches.

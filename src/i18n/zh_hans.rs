@@ -71,6 +71,7 @@ pub const ZH_HANS: Strs = Strs {
     help_navigate: "tab / shift-tab 切换 · ↑↓←→ · 点击选择",
     help_viewport: "h j k l 平移 · + - 缩放 · 0 复位 · c 居中",
     help_panel: "j/k · pgup/pgdn 滚动 · esc 关闭",
+    help_panel_size: "< 加宽 · > 收窄，最后隐藏 · 拖动边缘",
     help_timeline_a: "[ ] 按提示词跳转",
     help_timeline_b: "End/g 回到实时 · 拖动定位",
     help_pacing: "s 跳过空闲段（开 = »；关 = 实时）",

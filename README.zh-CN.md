@@ -1,4 +1,4 @@
-<!-- translated from README.md sha256:2bcde95fbe03 -->
+<!-- translated from README.md sha256:c0c5ed1a34b3 -->
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/furkankly/zoetrope/main/assets/icon.svg" alt="" width="80">
@@ -222,6 +222,8 @@ zoe 启动时会按终端选择深色或浅色。`--theme`（或 `ZOE_THEME`）�
 | `c` | 以选中的 agent 为中心 |
 | 点击 | 打开 agent 的详情面板 |
 | `j` / `k` / `PgUp` / `PgDn` | 滚动详情面板 |
+| `<` / `>` | 加宽 / 收窄详情面板；收到最窄后再按会隐藏它，agent 仍保持选中 |
+| 拖动面板边缘 | 调整详情面板宽度 |
 | `i` | 会话信息浮层 |
 | `?` | 帮助浮层 |
 | `L` | 下一种语言（English、简体中文） |
@@ -230,6 +232,7 @@ zoe 启动时会按终端选择深色或浅色。`--theme`（或 `ZOE_THEME`）�
 | `q` / `ctrl-c` | 退出 |
 
 选中 agent 时 `j` / `k` 滚动详情面板，否则用来平移图。
+面板打开时占窗口的 70%，最多 100 列。
 
 </details>
 

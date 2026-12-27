@@ -3,7 +3,7 @@ title: 用法与按键
 description: 如何让 zoetrope 打开一个实时的 Claude Code、Codex 或 pi 会话或一份保存下来的会话记录，以及拖动进度、镜头和浮层的完整按键表。
 ---
 
-<!-- translated from guides/usage.md sha256:5947fdf7abe9 -->
+<!-- translated from guides/usage.md sha256:a072728df929 -->
 
 启动方式只决定**默认值**：打开*什么*，以及*播放头从哪里开始*。
 一旦运行起来，无论怎么启动的，拖动进度、跟随、暂停、回到实时都可以用。
@@ -87,6 +87,8 @@ pi 和 omp 是一个扩展），它在会话开始时报告会话，
 | <kbd>c</kbd> | 以选中的 agent 为中心 |
 | 点击 | 打开 agent 的详情面板 |
 | <kbd>j</kbd> / <kbd>k</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | 滚动详情面板 |
+| <kbd>&lt;</kbd> / <kbd>&gt;</kbd> | 加宽 / 收窄详情面板；收到最窄后再按会隐藏它，agent 仍保持选中 |
+| 拖动面板边缘 | 调整详情面板宽度 |
 | <kbd>i</kbd> | 会话信息浮层 |
 | <kbd>?</kbd> | 帮助浮层 |
 | <kbd>L</kbd> | 下一种语言（English、简体中文） |
@@ -94,7 +96,7 @@ pi 和 omp 是一个扩展），它在会话开始时报告会话，
 | <kbd>esc</kbd> | 关闭浮层 / 取消选择 |
 | <kbd>q</kbd> / <kbd>ctrl-c</kbd> | 退出（原生） |
 
-选中 agent 时 <kbd>j</kbd> / <kbd>k</kbd> 滚动详情面板，否则用来平移图。
+选中 agent 时 <kbd>j</kbd> / <kbd>k</kbd> 滚动详情面板，否则用来平移图。面板打开时占窗口的 70%，最多 100 列。
 
 ### 语言
 

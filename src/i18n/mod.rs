@@ -189,6 +189,8 @@ strs! {
         help_navigate,
         help_viewport,
         help_panel,
+        /// The second panel line: resizing and hiding it.
+        help_panel_size,
         /// The timeline row, before and after the `◆` it draws in colour.
         help_timeline_a,
         help_timeline_b,

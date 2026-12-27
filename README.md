@@ -240,6 +240,8 @@ bar to seek · `?` for everything else.
 | `c` | center on the selected agent |
 | click | open an agent's detail panel |
 | `j` / `k` / `PgUp` / `PgDn` | scroll the detail panel |
+| `<` / `>` | widen / narrow the detail panel; past the narrowest it hides and the agent stays selected |
+| drag the panel's edge | resize the detail panel |
 | `i` | session info overlay |
 | `?` | help overlay |
 | `L` | next language (English, 简体中文) |
@@ -248,6 +250,7 @@ bar to seek · `?` for everything else.
 | `q` / `ctrl-c` | quit |
 
 `j` / `k` scroll the detail panel when an agent is selected, otherwise they pan the graph.
+The panel opens at 70% of the window, at most 100 columns.
 
 </details>
 
