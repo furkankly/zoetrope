@@ -25,7 +25,7 @@ body = """
         - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
             {% if commit.breaking %}[**breaking**] {% endif %}\
             {{ commit.message | upper_first }}\
-              {% if commit.remote.username %} by @{{ commit.remote.username }}{%- endif -%}\
+              {% if commit.remote.pr_author or commit.remote.username %} by @{{ commit.remote.pr_author | default(value=commit.remote.username) }}{%- endif -%}\
               {% if commit.remote.pr_number %} in \
                 [#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }})
               {%- endif %}\
@@ -38,10 +38,22 @@ body = """
   ## New Contributors
 {%- endif %}\
 {% for contributor in github.contributors | filter(attribute="is_first_time", value=true) %}
-  * @{{ contributor.username }} made their first contribution
+  {#- A commit whose email no GitHub account claims has no username; the
+      account that opened its pull request stands in, as in the lines above. -#}
+  {%- set name = contributor.username | default(value="") -%}
+  {%- set_global fallback = "" -%}
+  {%- if not name and contributor.pr_number -%}
+    {%- for commit in commits | filter(attribute="remote.pr_number", value=contributor.pr_number) -%}
+      {%- if loop.first %}{% set_global fallback = commit.remote.pr_author | default(value="") %}{% endif -%}
+    {%- endfor -%}
+    {%- set name = fallback | default(value="") -%}
+  {%- endif -%}
+  {%- if name %}
+  * @{{ name }} made their first contribution
     {%- if contributor.pr_number %} in \
       [#{{ contributor.pr_number }}]({{ self::remote_url() }}/pull/{{ contributor.pr_number }}) \
     {%- endif %}
+  {%- endif %}
 {%- endfor -%}
 {%- endif -%}
 
@@ -82,8 +94,9 @@ conventional_commits = true
 filter_unconventional = true
 # regex for preprocessing the commit messages
 commit_preprocessors = [
-  # remove issue numbers from commits
-  { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "" },
+  # remove issue numbers from commits, with the space before them, or a
+  # squash subject ending in `(#63)` leaves two spaces before "by"
+  { pattern = ' *\((\w+\s)?#([0-9]+)\)', replace = "" },
 ]
 # regex for parsing and grouping commits
 commit_parsers = [
