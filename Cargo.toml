@@ -116,6 +116,10 @@ path = "src/main.rs"
 # Native terminal binary — skipped by a `--no-default-features` build.
 required-features = ["native"]
 
+[[example]]
+name = "facts"
+required-features = ["native"]
+
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["html_reports"] }
 
