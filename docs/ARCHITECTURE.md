@@ -40,10 +40,12 @@ Four consequences worth knowing before touching either side:
   and undated-item dating (`Timing`) read the envelope, so neither needs to know
   a record kind. A line that states nothing else still states `Activity`.
 - **A record has a time; its facts have their own.** A provider emits one
-  `Statement` per record: where the file wrote it, plus what it said. The
-  timeline places the record; the fold reads each fact's time. So a completion
-  record that also says when its call started keeps the tool's duration right
-  without inventing a timeline position the file never had (§1.2).
+  `Statement` per record: where the file wrote it, plus what it said. A record
+  rewritten in place was written more than once, so it gives one per write, each
+  at its own time. The timeline places the record; the fold reads each fact's
+  time. So a completion record that also says when its call started keeps the
+  tool's duration right without inventing a timeline position the file never had
+  (§1.2).
 - **An agent exists once it has spoken.** Facts *by* an agent create its node;
   facts *about* one (`Label`, `Ended`) only record until it appears. That is the
   order-independence of §1.1 stated as a creation rule.

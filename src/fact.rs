@@ -129,6 +129,9 @@ pub enum FactKind {
 /// fact keeps its own time for the fold, which may differ: a completion record
 /// can also say when the call started, and the tool's duration must be right
 /// while the timeline still shows the record where it landed.
+///
+/// A record rewritten in place was written more than once, and each write is a
+/// statement of its own, at its own time.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Statement {

@@ -81,9 +81,7 @@ fn bench_parse(c: &mut Criterion) {
                 |mut stream| {
                     let mut n = 0usize;
                     for l in lines {
-                        if stream.push(black_box(l)).is_some() {
-                            n += 1;
-                        }
+                        n += stream.push(black_box(l)).len();
                     }
                     n
                 },

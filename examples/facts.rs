@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut stream = root.provider.stream_for(root);
     let (mut started, mut ended) = (0, 0);
     for line in text::read_to_string(&root.path)?.lines() {
-        for fact in stream.push(line).map(|s| s.facts).unwrap_or_default() {
+        for fact in stream.push(line).into_iter().flat_map(|s| s.facts) {
             match fact.kind {
                 FactKind::ToolStart { .. } => started += 1,
                 FactKind::ToolEnd { .. } => ended += 1,

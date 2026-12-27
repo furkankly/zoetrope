@@ -275,7 +275,7 @@ impl Bundle {
         let mut out = Vec::new();
         for (path, text) in files {
             if let Some(stream) = self.streams.get_mut(*path) {
-                out.extend(text.lines().filter_map(|l| stream.push(l)));
+                out.extend(text.lines().flat_map(|l| stream.push(l)));
                 continue;
             }
             let Some(file) = self.provider.session_file_from(Path::new(path), text) else {
@@ -296,7 +296,7 @@ impl Bundle {
         match file.read {
             ReadMode::Tail => {
                 let mut stream = self.provider.stream_for(file);
-                let out: Vec<Statement> = text.lines().filter_map(|l| stream.push(l)).collect();
+                let out: Vec<Statement> = text.lines().flat_map(|l| stream.push(l)).collect();
                 if file.role == FileRole::Continuation {
                     self.continued.insert(key.clone());
                 }
@@ -349,7 +349,7 @@ fn push_lines(text: &str, source: &Source, items: &mut Vec<ReplayItem>) {
     let mut stream = claude::Stream::new(source.clone());
     items.extend(
         text.lines()
-            .filter_map(|l| stream.push(l))
+            .flat_map(|l| stream.push(l))
             .map(ReplayItem::new),
     );
 }
